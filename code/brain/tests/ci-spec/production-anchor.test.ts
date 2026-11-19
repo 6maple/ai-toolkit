@@ -255,7 +255,7 @@ function setup() {
 describe("anchor renderer", () => {
   it("renders the approved empty-Core branch exactly", () => {
     const review = readFileSync(
-      new URL("../../../../doc/brain/v7/17-layered-context.md", import.meta.url),
+      new URL("../../doc/v7/17-layered-context.md", import.meta.url),
       "utf8",
     );
     const blocks = [...review.matchAll(/````text\r?\n([\s\S]*?)\r?\n````/g)];

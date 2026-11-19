@@ -33,7 +33,7 @@ doc/design-rule.md
 doc/ai-mds/
     AI / Agent 相关专项规则；只有对应任务适用时读取
 
-doc/<capability>/
+code/<capability>/doc/
     具体 capability 的 Requirements / Contract / Acceptance / Design / history
 
 code/<capability>/
@@ -43,6 +43,8 @@ code/<capability>/
 一个通用原则如果在不同项目仍然自然成立，应根据 owner 提升到 `ai-think/core.md`、`software-core.md` 或 `software-workflow.md`；`design-rule.md` 只保留 ai-toolkit 自身需要的具体采用方式。
 
 具体 capability 的产品 truth 只能由自己的当前规范拥有，不在 `design-rule.md` 复制一套近似定义。
+
+仓库根目录提供组件索引。各组件在自己的目录安装依赖、构建和验证，并管理自己的锁文件与交付方式。组件之间的依赖使用相对路径。开发入口见[开发指南](development.md)。
 
 ---
 
@@ -137,7 +139,7 @@ ai-toolkit 的 review 必须同时包含当前规格的正向 traceability 和 O
 
 ## 9. 文档与临时材料保持干净
 
-`doc/` 只保留仍承担当前 truth、跨项目基线、专项规则、历史追溯或明确导航职责的文档。
+`doc/` 保存跨项目基线、专项规则、项目级规范和文档索引。组件自己的规范、设计和历史资料放在 `code/<capability>/doc/`。
 
 一次性 working notes 在完成使命后：
 
@@ -169,13 +171,13 @@ ai-toolkit 的 review 必须同时包含当前规格的正向 traceability 和 O
 对于已经采用版本化规范目录的 capability（当前主要是 `brain`），保持：
 
 ```text
-doc/<capability>/vN/
+code/<capability>/doc/vN/
     当前版本的 Requirements / Contract / Acceptance / Design
 
-doc/<capability>/archive/
+code/<capability>/doc/archive/
     跨版本历史 evidence
 
-doc/<capability>/README.md
+code/<capability>/doc/README.md
     当前工作版本、实现版本和阅读顺序
 ```
 

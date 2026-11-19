@@ -1,4 +1,4 @@
-// Canonical tool wording; layered reads: doc/brain/v7/17-layered-context.md.
+// Canonical tool wording; layered reads: code/brain/doc/v7/17-layered-context.md.
 export const BRAIN_TOOL_DESCRIPTIONS: Record<string, string> = {
   brain_think:
     "供宿主执行 Brain 恢复与维护。推进记忆学习周期并尝试 Git 检查点，返回当前流程入口与诊断。",

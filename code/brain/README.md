@@ -6,16 +6,16 @@
 
 当前 production contract 以 Brain v6 为准：
 
-- `../../doc/brain/v6/01-requirements-contract.md` — cognition scope / continuity contract；
-- `../../doc/brain/v6/02-acceptance-spec.md` — acceptance；
-- `../../doc/brain/v6/03-system-design.md` — system design；
-- `../../doc/brain/v6/04-detailed-design.md` — detailed design；
-- `../../doc/brain/v6/05-verification-delivery.md` — implementation / verification evidence；
-- `../../doc/brain/v5/01-requirements-contract.md` — v6 继续继承的 multi-project predecessor contract；
+- `doc/v6/01-requirements-contract.md` — cognition scope / continuity contract；
+- `doc/v6/02-acceptance-spec.md` — acceptance；
+- `doc/v6/03-system-design.md` — system design；
+- `doc/v6/04-detailed-design.md` — detailed design；
+- `doc/v6/05-verification-delivery.md` — implementation / verification evidence；
+- `doc/v5/01-requirements-contract.md` — v6 继续继承的 multi-project predecessor contract；
 - [RELATED_PROJECTS.md](RELATED_PROJECTS.md) — related projects 配置与使用；
 - [MCP_HOSTS.md](MCP_HOSTS.md) — host/source-root routing。
 
-历史版本保留在 `../../doc/brain/archive/` 和对应 version directory，不作为当前 production contract。
+历史版本保留在 `doc/archive/` 和对应 version directory，不作为当前 production contract。
 
 ## Cognition scope
 

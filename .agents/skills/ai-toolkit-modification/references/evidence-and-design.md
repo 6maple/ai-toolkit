@@ -4,10 +4,10 @@
 
 涉及 Brain 根目标、认知方法或长期方向时，读取项目正式 Base：
 
-- `doc/brain/base/01-origin-and-goal.md`：做对做准、自主省事、模型是实际使用和工作主体。
-- `doc/brain/base/02-design-philosophy.md`：模型能力边界、具体方法、证据与成本优先级、整体到局部再回整体。
-- `doc/brain/base/03-epistemic-discipline.md`：不同来源、已知/推断/存疑及证据适用范围。
-- `doc/brain/base/04-fact-intent-expression-model.md`：事实本质经中间过程影响用户活动、形成完整意图，再经目标/办法/语言压缩为消息；理解时从消息反向追查并随证据修订。
+- `code/brain/doc/base/01-origin-and-goal.md`：做对做准、自主省事、模型是实际使用和工作主体。
+- `code/brain/doc/base/02-design-philosophy.md`：模型能力边界、具体方法、证据与成本优先级、整体到局部再回整体。
+- `code/brain/doc/base/03-epistemic-discipline.md`：不同来源、已知/推断/存疑及证据适用范围。
+- `code/brain/doc/base/04-fact-intent-expression-model.md`：事实本质经中间过程影响用户活动、形成完整意图，再经目标/办法/语言压缩为消息；理解时从消息反向追查并随证据修订。
 
 先恢复本次相关的用户原话、后续决定与纠正、实际失败、已有方案和未完事项。历史 AI 解释、未经批准的候选和已经撤销的改动只作对应证据，不能代替用户决定。变更现有规范时先取得完整正文，保存仍有效的成立条件与具体措辞力度。
 

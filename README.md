@@ -2,9 +2,28 @@
 
 中文文档：[README.zh-CN.md](README.zh-CN.md).
 
-Tools, skills, and host plugins for AI agents. The main component is **Brain**, which provides persistent Global and Project memory, discovery and maintenance commands, and guidance for continuing work across conversations.
+A monorepo of tools, skills, and host plugins for AI agents. Start with the component you need or open the [development guide](doc/development.md) for setup and tests.
+
+## Components
+
+| Path | Purpose |
+| --- | --- |
+| [code/brain](code/brain/README.md) | Brain runtime, MCP tools, memory, and thinking workflow. |
+| [code/brain-cli](code/brain-cli/README.md) | Host installation, updates, memory migration, and optional dependencies. |
+| [code/brain-skill-toolkit-cli](code/brain-skill-toolkit-cli/README.md) | The brain-skill command and setup guide. |
+| [code/brain-codex-plugin](code/brain-codex-plugin/README.md) | Brain integration for Codex. |
+| [code/brain-claude-plugin](code/brain-claude-plugin/README.md) | Brain integration for Claude Code. |
+| [code/brain-dsh-plugin](code/brain-dsh-plugin/README.md) | Brain integration for DSH. |
+| [code/brain-web](code/brain-web/README.md) | Local browser for Brain data. |
+| [code/dsh-plugin-copilot](code/dsh-plugin-copilot/README.md) | DSH Copilot design and development entry. |
+| [code/custom-dsh-plugin](code/custom-dsh-plugin/README.md) | DSH approval review plugin. |
+| [code/router-creator](code/router-creator/README.md) | DSH creator-mode agent preset and supporting tools. |
+| [skills/lsh](skills/lsh/README.md) | Explicit-only local Skill discovery, use, management and on-demand dependency checks; [install guide](skills/lsh/INSTALL.md), [bundled Skill link manager](skills/lsh/LINK-SKILLS.md), and [original background and goals](skills/lsh/BASE.md). |
+| [skills/history-research](skills/history-research/SKILL.md) | One-time historical AI conversation/project research Skill; on-demand streaming reads, staged research, evidence and mandatory overall reviews. No model execution built in. |
 
 ## Brain setup
+
+Brain provides persistent Global and Project memory, discovery and maintenance commands, and guidance for continuing work across conversations.
 
 ### Host plugin / MCP
 
@@ -37,26 +56,10 @@ Follow the [CLI README](code/brain-skill-toolkit-cli/README.md) to link `brain-s
 
 Brain data defaults to `~/.brain-data`. Configuration, memory semantics, and optional semantic search are documented in the [runtime README](code/brain/README.md).
 
-## Components
-
-| Path | Purpose |
-| --- | --- |
-| [code/brain](code/brain/README.md) | Brain runtime, MCP tools, memory, and thinking workflow. |
-| [code/brain-cli](code/brain-cli/README.md) | Host installation, updates, memory migration, and optional dependencies. |
-| [code/brain-skill-toolkit-cli](code/brain-skill-toolkit-cli/README.md) | The brain-skill command and setup guide. |
-| [code/brain-codex-plugin](code/brain-codex-plugin/README.md) | Brain integration for Codex. |
-| [code/brain-claude-plugin](code/brain-claude-plugin/README.md) | Brain integration for Claude Code. |
-| [code/brain-dsh-plugin](code/brain-dsh-plugin/README.md) | Brain integration for DSH. |
-| [code/brain-web](code/brain-web/README.md) | Local browser for Brain data. |
-| [code/custom-dsh-plugin](code/custom-dsh-plugin/README.md) | DSH approval review plugin. |
-| [code/router-creator](code/router-creator/README.md) | DSH creator-mode agent preset and supporting tools. |
-| [skills/lsh](skills/lsh/README.md) | Explicit-only local Skill discovery, use, management and on-demand dependency checks; [install guide](skills/lsh/INSTALL.md), [bundled Skill link manager](skills/lsh/LINK-SKILLS.md), and [original background and goals](skills/lsh/BASE.md). |
-| [skills/history-research](skills/history-research/SKILL.md) | One-time historical AI conversation/project research Skill; on-demand streaming reads, staged research, evidence and mandatory overall reviews. No model execution built in. |
-
 ## Documentation and development
 
-- [Documentation index](doc/README.md) and [Brain design history](doc/brain/README.md).
+- [Documentation index](doc/README.md) and [Brain design history](code/brain/doc/README.md).
 - [AI-readable entry](llm.txt).
 - [Project collaboration and change process](AGENTS.md); Claude reads the same rules through [CLAUDE.md](CLAUDE.md).
-- Each component documents its dependencies and checks in its README and package scripts.
+- [Development guide](doc/development.md) for component setup, local checks, and the Copilot entry point.
 - [License](LICENSE).

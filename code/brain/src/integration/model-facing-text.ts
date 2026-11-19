@@ -1,4 +1,4 @@
-// Model-visible wording; layered composition: doc/brain/v7/17-layered-context.md.
+// Model-visible wording; layered composition: code/brain/doc/v7/17-layered-context.md.
 import { initialPrompt } from "brain/step";
 export const BRAIN_CONTEXT_PREFIX = `# 记忆读取与维护要求
 

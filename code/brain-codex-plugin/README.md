@@ -1,5 +1,7 @@
 # Brain Codex plugin
 
+[Plugin requirements and design](doc/codex-plugin.md).
+
 Default complete setup includes the six formal brain-ai methods and their Global Core route. The shared Brain installer prepares them automatically; manual checkout setup uses the pack command below. Conflicts preserve existing content and must be resolved before completing an upgrade.
 
 Codex host adapter for `../brain`.

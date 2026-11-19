@@ -466,7 +466,7 @@ production 当时没有实现这条行为。测试失败说明实现没有覆盖
 
 ### 当前真相与历史证据分开
 
-`doc/brain/` 使用版本目录区分不同阶段的 truth：根目录只承担版本入口，`v1/` 保存 Frozen/Implemented Baseline，`v2/` 保存当前 Working Specification；每个版本内部再保持 BDD、public contract、Acceptance、Design/Review 的职责分层。
+当时的 Brain 文档目录 `doc/brain/` 使用版本目录区分不同阶段的 truth：根目录只承担版本入口，`v1/` 保存 Frozen/Implemented Baseline，`v2/` 保存当前 Working Specification；每个版本内部再保持 BDD、public contract、Acceptance、Design/Review 的职责分层。
 
 早期 problem/context、design rationale、memory model、discussion log、旧 test matrix 等仍有跨版本解释价值，因此留在 `archive/`，但明确它们只是 historical evidence，不直接覆盖任一版本 baseline。
 

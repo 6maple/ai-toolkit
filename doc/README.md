@@ -1,6 +1,6 @@
 # Documentation
 
-`doc/` 按“跨项目认知基线 → ai-toolkit 项目规则 → capability 具体 truth”分层。
+`doc/` 保存跨项目基线、ai-toolkit 项目规则和组件文档索引。组件自己的文档放在 `code/<capability>/doc/`。
 
 ## Brain 的初始背景与当前设计入口
 
@@ -8,7 +8,7 @@ Brain 文档现在明确区分“跨版本根锚点”和“当前版本研究 /
 
 ### 跨版本根锚点
 
-[brain/base/](brain/base/) 只保存：
+[code/brain/doc/base/](../code/brain/doc/base/) 只保存：
 
 - Brain 最初为什么出现、真正希望改善什么；
 - “做对做准”与“自主省事”的用户目标；
@@ -19,7 +19,7 @@ Base 不保存当前版本的 LLM benchmark、Architecture、Prompt 或 implemen
 
 ### 当前 v7
 
-[brain/v7/](brain/v7/) 保存当前正在形成的：
+[code/brain/doc/v7/](../code/brain/doc/v7/) 保存当前正在形成的：
 
 ~~~text
 LLM / cognition / Harness evidence
@@ -38,13 +38,13 @@ v7 仍处于 **research / architecture design**，尚未批准最终 model-facin
 重新理解 Brain 时：
 
 ~~~text
-brain/base/
-→ brain/v7/
-→ 按需要查看 brain/archive/ 历史原始 evidence
+code/brain/doc/base/
+→ code/brain/doc/v7/
+→ 按需要查看 code/brain/doc/archive/ 历史原始 evidence
 → 对照对应历史版本或当前 production reality
 ~~~
 
-详细版本状态与阅读顺序见 [brain/README.md](brain/README.md)。
+详细版本状态与阅读顺序见 [code/brain/doc/README.md](../code/brain/doc/README.md)。
 
 
 ## Cross-project baseline
@@ -69,7 +69,9 @@ brain/base/
 | [AGENTS.md](../AGENTS.md) | 项目协作与修改流程：改动依据、执行、验证与规范持续维护；[CLAUDE.md](../CLAUDE.md) 引用同一正文。 |
 | [design-rule.md](design-rule.md) | 仅记录 ai-toolkit 自身采用的文档组织、capability 迭代、测试、实现和仓库规则。 |
 
-## 安装与使用
+## 安装与开发
+
+- [开发指南](development.md)：组件开发、验证和 Copilot 开工入口。
 
 - [仓库 README](../README.zh-CN.md)：当前组件与接入方式。
 - [Brain 安装管理 CLI](../code/brain-cli/README.md)：宿主插件安装、更新和记忆迁移。
@@ -79,6 +81,9 @@ brain/base/
 
 | 目录 | 内容 |
 |---|---|
-| [brain/](brain/) | brain 版本化 Requirements / Contract / Acceptance / Design 与历史 evidence。 |
+| [code/brain/doc/](../code/brain/doc/) | brain 版本化 Requirements / Contract / Acceptance / Design 与历史 evidence。 |
+| [Brain Codex 插件设计](../code/brain-codex-plugin/doc/codex-plugin.md) | Codex 宿主接入的需求、契约和设计依据。 |
+| [Brain Skill CLI 设计草稿](../code/brain-skill-toolkit-cli/doc/brain-skill-toolkit-design-draft.md) | CLI 和 Skill 的设计草稿及历史审核要点。 |
+| [dsh-plugin-copilot Base](../code/dsh-plugin-copilot/doc/base/README.md) | Copilot 的立项背景、目的与原始讨论入口。 |
 
-新增通用规则时，先判断它在其他项目是否仍自然成立：跨领域认知原则进入 `ai-think/core.md`，软件领域的跨阶段稳定原则进入 `ai-think/software-core.md`，阶段顺序和 Gate 进入 `ai-think/software-workflow.md`；只有 ai-toolkit 自身约定进入 `design-rule.md`。具体 capability 的产品 truth 保留在自己的子目录。
+新增通用规则时，先判断它在其他项目是否仍自然成立：跨领域认知原则进入 `ai-think/core.md`，软件领域的跨阶段稳定原则进入 `ai-think/software-core.md`，阶段顺序和 Gate 进入 `ai-think/software-workflow.md`；只有 ai-toolkit 自身约定进入 `design-rule.md`。具体组件的产品规范保留在 `code/<capability>/doc/`。

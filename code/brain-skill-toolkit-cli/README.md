@@ -1,5 +1,7 @@
 # Brain Skill Toolkit CLI
 
+[设计草稿与审核记录](doc/brain-skill-toolkit-design-draft.md)。
+
 通过 `brain-skill` 使用 Brain，配套 skill 位于 [`skills/brain`](../../skills/brain/SKILL.md)。
 
 目标项目接入现成 Brain 时，使用 [项目安装引导](INSTALL.md)，其中包含可直接交给项目 AI 的指令。该引导假定维护者已准备好命令和 skill，目标项目只安装项目级 skill 并验证公开 CLI。

@@ -30,7 +30,7 @@ stdio process；它不拥有 memory schema、工具 contract 或 cognition workf
 | `opencodeSession.hosts` | `[opencode.ai]` | 允许写入请求头的目标域名及其子域名。 |
 
 旧 v1 的 vendored tools、approval、`project_root` tool 参数、`default` session 与历史文件语义
-不受支持。当前 Brain cognition scope 与 host/session 分工以 `doc/brain/v6/` 为准；未被 v6 重开的行为继续继承当前实现 baseline。
+不受支持。当前 Brain cognition scope 与 host/session 分工以 `code/brain/doc/v6/` 为准；未被 v6 重开的行为继续继承当前实现 baseline。
 
 ## Semantic Search
 
