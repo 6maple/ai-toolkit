@@ -126,19 +126,41 @@ export function createDshRunner(config, { log = () => {}, fixturePatch = [] } = 
         const ready = await waitReceipt(receipt, r => r.runId === runId && r.phase === 0, 10000, signal);
         if (ready.error || ready.sessionId !== currentSession || ready.permission !== config.permission) throw new Error(ready.error ?? 'Native maintenance plugin not ready');
         log('DSH model selected: ' + config.provider + '/' + config.model + ', permission=' + config.permission);
-        const outcome = await runMemoryRounds({ scope, folder, materialsPath, async send(step, text) {
+        const evidenceGuidance = '本批提交的全部可用交流正文在上述材料文件内；没有另行提供原宿主会话事件。不要猜测其文件路径。若现有材料不足，说明影响。';
+        async function sendTurn(step, text, attempt, timeoutMs) {
           phase = step; lastUpdate = 'none'; chunks = [];
           const nonce = randomUUID();
-          await atomicJson(control, { runId, requestId: record.id, sessionId: currentSession, phase, nonce, textHash: digest(text) });
-          log('M' + phase + ' started');
-          const stop = await request('session/prompt', { sessionId: currentSession, prompt: [{ type: 'text', text }] }, config.timeoutMs);
+          await atomicJson(control, { runId, requestId: record.id, sessionId: currentSession, phase, attempt, nonce, textHash: digest(text) });
+          log('M' + phase + (attempt ? ' completion continuation started' : ' started'));
+          const stop = await request('session/prompt', { sessionId: currentSession, prompt: [{ type: 'text', text }] }, timeoutMs);
           if (stop.stopReason !== 'end_turn') throw new Error('M' + phase + ' stopped: ' + stop.stopReason);
-          const r = await waitReceipt(receipt, item => item.runId === runId && item.phase === phase, 10000, signal);
+          const r = await waitReceipt(receipt, item => item.runId === runId && item.phase === phase && item.nonce === nonce, 10000, signal);
           if (r.error) throw new Error(r.error);
-          if (r.nonce !== nonce || r.sessionId !== currentSession || r.requestId !== record.id || r.reason?.kind !== 'completed' ||
+          if (r.attempt !== attempt || r.sessionId !== currentSession || r.requestId !== record.id || r.reason?.kind !== 'completed' ||
             !Array.isArray(r.events) || !r.events.some(e => e.type === 'turn/end' && e.data.turn === r.turn)) throw new Error('Unverified native M' + phase + ' receipt');
-          log('M' + phase + ' settled');
-          return { text: chunks.join(''), events: r.events, submission: r.submission };
+          return { text: chunks.join(''), events: r.events, submission: r.submission, missingSubmission: r.missingSubmission };
+        }
+        const outcome = await runMemoryRounds({ scope, folder, materialsPath, evidenceGuidance, async send(step, text) {
+          if (step === 3) {
+            const reviewPath = join(folder, 'review-materials.txt');
+            const review = await optionalJson(reviewPath);
+            if (!review || !Array.isArray(review.changed)) throw new Error('Missing actual review manifest');
+            const entries = review.changed.map(file => ({
+              before: file.before ? join(review.beforeDir, file.path) : null,
+              after: file.after ? join(scope.root, file.path) : null,
+            }));
+            text += '\n\n本轮核查所需的实际文件路径如下。null 表示该版本不存在，无需读取；没有变更时列表为空。\n' + JSON.stringify(entries, null, 2);
+          }
+          const result = await sendTurn(step, text, 0, config.timeoutMs);
+          if (step === 3 && result.missingSubmission) {
+            log('M3 ended without a finish call; one completion continuation');
+            const repaired = await sendTurn(3, '上一轮已正常结束，但程序未收到 carry_memory_finish 调用。继续本轮检视；根据已核对的实际记忆和仍有影响的未完成事项，必要时修正后单独调用 carry_memory_finish 提交真实状态及报告。', 1, config.timeoutMs);
+            if (repaired.missingSubmission) throw new Error('No native maintenance submission after one continuation');
+            log('M3 settled');
+            return repaired;
+          }
+          log('M' + step + ' settled');
+          return result;
         }});
         await request('session/close', { sessionId: currentSession });
         return { session: currentSession, report: outcome.report };

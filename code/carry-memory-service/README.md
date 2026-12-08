@@ -67,7 +67,7 @@ native DSH session requests.
 The ACP child receives the native DSH System Prompt with Carry's existing
 maintenance section, native Auto review, and the three existing stage
 messages. The program binds each stage to the actual ACP session and prompt,
-and checks the native completion receipt. Its file-tool guard keeps writes
+and checks the native completion receipt. If M3 ends normally without ever attempting the finish tool, one continuation in the same session is allowed. A failed or incomplete finish, or a second missing finish, leaves the request failed. M1 provides native read and glob only; M3 receives exact before/after file paths. Its file-tool guard keeps writes
 inside the selected working memory scope, with no writes during M1. It is
 not an operating-system sandbox or a replacement for native AI approval.
 

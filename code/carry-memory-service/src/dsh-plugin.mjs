@@ -9,7 +9,7 @@ import { memoryTarget } from './publication.mjs';
 export const inject = ['agents', 'tools', 'systemPrompt', 'sessions', 'permissionPresets', 'llm'];
 
 export function applyMaintenance(ctx, p) {
-  let agent, controller, readOnlyTools, phase = 0, active, invalid = false;
+  let agent, controller, readOnlyTools, phase = 0, active, invalid = false, canRetryFinish = false;
   const permission = () => agent.ctx.get('permissionPresets');
   const put = value => atomicJson(p.receipt, { runId: p.runId, requestId: p.requestId, ...value });
   const roots = [p.scope.root, p.folder, p.cwd].map(path => realpathSync(path));
@@ -49,7 +49,8 @@ export function applyMaintenance(ctx, p) {
       : message.startsWith('Carry maintenance:') ? 'maintenance-scope'
       : /^Auto review rejected tool/u.test(message) ? 'auto-review-denied'
       : /^Auto review of tool/u.test(message) ? 'auto-review-failed'
-      : /ENOENT|no such file|file not found/u.test(message) ? 'file-not-found'
+      : code === 'FS_NOT_FOUND' || /ENOENT|no such file|file not found/u.test(message) ? 'file-not-found'
+      : code === 'FS_NOT_REGULAR_FILE' ? 'not-a-regular-file'
       : 'other';
     trace('tool-result', { name: exec.name, isError: !!result.isError,
       ...(failure ? { failure } : {}), ...(typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? { code } : {}) });
@@ -71,10 +72,10 @@ export function applyMaintenance(ctx, p) {
   function permitted(exec) {
     if (exec.agent !== agent || invalid || !active) return 'Carry maintenance: no authorized stage';
     if (exec.name === 'carry_memory_finish') return phase === 3 ? undefined : 'Carry maintenance: finish is only available in M3';
-    const raw = exec.arguments?.file_path ?? exec.arguments?.path;
+    const raw = exec.arguments?.file_path ?? exec.arguments?.path ?? (exec.name === 'glob' ? p.cwd : undefined);
     try {
       const path = physical(raw);
-      if (exec.name === 'read' && roots.some(root => inside(root, path))) return;
+      if ((exec.name === 'read' || exec.name === 'glob') && roots.some(root => inside(root, path))) return;
       if ((exec.name === 'write' || exec.name === 'edit') && phase >= 2 && inside(stage, path)) {
         const target = memoryTarget({ ...p.scope, root: stage, globalDir: realpathSync(p.scope.globalDir),
           ...(p.scope.project ? { project: { ...p.scope.project, directory: realpathSync(p.scope.project.directory) } } : {}) }, relative(stage, path));
@@ -89,8 +90,8 @@ export function applyMaintenance(ctx, p) {
     if (agent) return;
     agent = created;
     try {
-      agent.ctx.tools.restrict({ allow: ['read', 'write', 'edit'] });
-      readOnlyTools = agent.ctx.tools.restrict({ allow: ['read'] });
+      agent.ctx.tools.restrict({ allow: ['read', 'glob', 'write', 'edit'] });
+      readOnlyTools = agent.ctx.tools.restrict({ allow: ['read', 'glob'] });
       controller = registerMemoryFinish(agent.ctx, agent, p.scope);
       agent.ctx.tools.guard(permitted);
       const perms = permission();
@@ -107,20 +108,23 @@ export function applyMaintenance(ctx, p) {
   });
   ctx.on('agent/inbox/claimed', ({ agent: claimed, message, turn }) => {
     if (claimed !== agent || invalid) return;
+    let c;
     try {
-      const c = JSON.parse(readFileSync(p.control, 'utf8'));
+      c = JSON.parse(readFileSync(p.control, 'utf8'));
       const text = message.content.filter(block => block.type === 'text').map(block => block.text).join('');
+      const retry = phase === 3 && canRetryFinish && c.phase === 3 && c.attempt === 1;
       if (active || c.runId !== p.runId || c.requestId !== p.requestId || c.sessionId !== agent.id ||
-        c.phase !== phase + 1 || c.phase > 3 || typeof c.nonce !== 'string' || c.textHash !== digest(text) ||
+        (!retry && (c.phase !== phase + 1 || c.attempt !== 0)) || c.phase > 3 || typeof c.nonce !== 'string' || c.textHash !== digest(text) ||
         permission().current(agent.session) !== p.permission) throw new Error('Invalid maintenance stage binding');
       phase = c.phase;
       if (phase === 2) { readOnlyTools?.(); readOnlyTools = undefined; }
-      active = { phase, turn, nonce: c.nonce, sessionId: agent.id, messageId: message.id };
-      controller.enter(phase);
-      trace('stage-claimed');
+      canRetryFinish = false;
+      active = { phase, turn, attempt: c.attempt, nonce: c.nonce, sessionId: agent.id, messageId: message.id };
+      if (!retry) controller.enter(phase);
+      trace('stage-claimed', { attempt: c.attempt });
     } catch (error) {
       invalid = true;
-      void put({ phase: phase + 1, error: String(error) });
+      void put({ phase: c?.phase ?? phase + 1, nonce: c?.nonce, error: String(error) });
     }
   });
   ctx.on('session/event', async (session, event) => {
@@ -130,6 +134,15 @@ export function applyMaintenance(ctx, p) {
     active = undefined;
     try {
       const events = agent.session.snapshotEvents();
+      // A single continuation is allowed only if M3 ended normally and never
+      // attempted the native finish tool. A failed or incomplete submission
+      // is not eligible, and all original events remain available for review.
+      if (phase === 3 && event.data.reason.kind === 'completed' &&
+        !events.some(e => e.type === 'tool/call' && e.data.name === 'carry_memory_finish')) {
+        canRetryFinish = settled.attempt === 0;
+        await put({ ...settled, events, missingSubmission: true, reason: event.data.reason });
+        return;
+      }
       const submission = phase === 3 ? await controller.result(events, settled.turn) : undefined;
       await put({ ...settled, events, submission, reason: event.data.reason });
     } catch (error) {
