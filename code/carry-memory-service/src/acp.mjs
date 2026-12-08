@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { runMemoryRounds } from '../../dsh-plugin-carry/src/memory-rounds.mts';
-import { atomicJson, optionalJson, digest } from './fs.mjs';
+import { atomicJson, optionalJson, optionalText, digest } from './fs.mjs';
 import { spawnDsh } from './launcher.mjs';
 
 function bounded(promise, ms, label, signal) {
@@ -60,9 +60,10 @@ export function createDshRunner(config, { log = () => {}, fixturePatch = [] } = 
     await mkdir(home, { recursive: true });
     if (!record.workspace) await mkdir(cwd, { recursive: true });
     const control = join(directory, 'control.json'), receipt = join(directory, 'receipt.json');
+    const diagnostics = join(directory, 'diagnostics.jsonl');
     const runId = randomUUID();
     const plugin = join(directory, 'maintenance.mjs'), patch = join(directory, 'patch.json');
-    const parameters = { runId, requestId: record.id, scope, folder, cwd, control, receipt, permission: config.permission };
+    const parameters = { runId, requestId: record.id, scope, folder, cwd, control, receipt, diagnostics, permission: config.permission };
     await writeFile(plugin, 'import { applyMaintenance, inject } from ' + JSON.stringify(new URL('./dsh-plugin.mjs', import.meta.url).href) +
       ';\nexport { inject };\nexport function apply(ctx) { return applyMaintenance(ctx, ' + JSON.stringify(parameters) + '); }\n', 'utf8');
     const patches = [...config.patches, ...fixturePatch];
@@ -80,6 +81,27 @@ export function createDshRunner(config, { log = () => {}, fixturePatch = [] } = 
     exit.catch(() => {});
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', text => { stderr = (stderr + text).slice(-3000); });
+    let diagnosticOffset = 0, diagnosticBusy = false, pendingCalls = new Map();
+    async function drainDiagnostics() {
+      if (diagnosticBusy) return;
+      diagnosticBusy = true;
+      try {
+        const content = await optionalText(diagnostics);
+        if (!content) return;
+        const lines = content.slice(diagnosticOffset).split('\n');
+        lines.pop(); // A concurrently appended final line may be incomplete.
+        for (const line of lines) {
+          diagnosticOffset += line.length + 1;
+          const event = JSON.parse(line);
+          if (event.event === 'llm-start') pendingCalls.set(event.call, event.purpose);
+          if (event.event === 'llm-end') pendingCalls.delete(event.call);
+          log('DSH diagnostic ' + JSON.stringify(event));
+        }
+      } catch { /* Diagnostic failure must not change maintenance outcome. */ }
+      finally { diagnosticBusy = false; }
+    }
+    const diagnosticTimer = setInterval(() => { void drainDiagnostics(); }, 500);
+    diagnosticTimer.unref();
     const app = client({ name: 'carry-memory-service', version: '0.1.0' })
       .onRequest('session/request_permission', () => ({ outcome: { outcome: 'cancelled' } }))
       .onNotification('session/update', ({ params: notification }) => {
@@ -126,10 +148,14 @@ export function createDshRunner(config, { log = () => {}, fixturePatch = [] } = 
       if (endedResult.code !== 0) throw new Error('DSH process exited without success: ' + endedResult.code);
       return result;
     } catch (error) {
+      await drainDiagnostics();
+      if (pendingCalls.size) log('DSH pending model calls: ' + JSON.stringify([...pendingCalls.values()]));
       // Do not include arbitrary provider response bodies or credentials in receipts.
       throw new Error('DSH ACP M' + phase + ' (last update: ' + lastUpdate + '): ' + String(error?.message ?? error).replace(/(?:sk-|Bearer )[A-Za-z0-9_.-]+/g, '[redacted]').slice(0, 500));
     } finally {
+      clearInterval(diagnosticTimer);
       await terminate(child, exit, () => ended);
+      await drainDiagnostics();
     }
   };
 }

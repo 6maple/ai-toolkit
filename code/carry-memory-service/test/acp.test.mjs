@@ -28,9 +28,16 @@ const review=o.purpose==='auto-review';
 if(review) block={type:'text',text:'{"risk":"low","decision":"allow"}'};
 else{
  n++;const tools=o.tools?.map(t=>t.name)??[];const has=tools.includes('carry_memory_finish');
- if(has!==(n===4))throw Error('finish visibility mismatch');
- if(n===2)block={type:'tool-call',id:'fixture-write',name:'write',arguments:JSON.stringify({file_path:join(dirname(process.env.DSH_HOME),'stage','global','USER.md'),content:'fixture maintained'})};
- else if(n===4)block={type:'tool-call',id:'fixture-finish',name:'carry_memory_finish',arguments:JSON.stringify({status:'completed',report:'fixture checked'})};
+ if(has!==(n===5))throw Error('finish visibility mismatch');
+ if(n<=2&&(tools.includes('write')||tools.includes('edit')||!tools.includes('read')))throw Error('M1 tool visibility mismatch');
+ if(n===3&&(!tools.includes('write')||!tools.includes('edit')))throw Error('M2 tool visibility mismatch');
+ if(n===2){
+ const result=JSON.stringify(o.messages);
+ if(!result.includes('synthetic fixture'))throw Error('native material read missing');
+ }
+ if(n===1)block={type:'tool-call',id:'fixture-read',name:'read',arguments:JSON.stringify({file_path:join(dirname(process.env.DSH_HOME),'work','materials.txt')})};
+ else if(n===3)block={type:'tool-call',id:'fixture-write',name:'write',arguments:JSON.stringify({file_path:join(dirname(process.env.DSH_HOME),'stage','global','USER.md'),content:'fixture maintained'})};
+ else if(n===5)block={type:'tool-call',id:'fixture-finish',name:'carry_memory_finish',arguments:JSON.stringify({status:'completed',report:'fixture checked'})};
  else block={type:'text',text:'fixture round body '+n};
 }
 appendFileSync(log,JSON.stringify({review,n,type:block.type})+'\\n');
@@ -43,12 +50,18 @@ export const inject=['llm'];export function apply(ctx){ctx.llm.registerAdapter([
 `);
   let out='';
   assert.equal(await runCli(['explicit','synthetic fixture','--no-project','--brain-root',memory],{cwd:workspace,stdout:{write:v=>out+=v}}),0);
-  const run=createDshRunner({command,provider:'carry-fixture',model:'fixed',permission:'auto',timeoutMs:15000,patches:[],env:process.env},{fixturePatch:[{insert:[{id:'carry-test-fixture',name:fixture}]}],log:console.log});
+  const diagnosticLines=[];
+  const run=createDshRunner({command,provider:'carry-fixture',model:'fixed',permission:'auto',timeoutMs:15000,patches:[],env:process.env},{fixturePatch:[{insert:[{id:'carry-test-fixture',name:fixture}]}],log:line=>diagnosticLines.push(line)});
   const service=await openService(memory,{run,log:console.log});
   try { const counts=await service.cycle(); assert.equal(counts.completed,1,JSON.stringify(counts)); }
   finally { service.close(); }
   assert.equal(await readFile(join(memory,'global','USER.md'),'utf8'),'fixture maintained');
   const rows=(await readFile(log,'utf8')).trim().split('\n').map(JSON.parse);
-  assert.equal(rows.filter(r=>!r.review).length,4);
-  assert.ok(rows.filter(r=>r.review).length>=2,'official reviewer did not run');
+  assert.equal(rows.filter(r=>!r.review).length,5);
+  assert.equal(rows.filter(r=>r.review).length,3,'official reviewer must cover read, write, and finish');
+  const events=diagnosticLines.filter(line=>line.startsWith('DSH diagnostic ')).map(line=>JSON.parse(line.slice('DSH diagnostic '.length)));
+  assert.deepEqual(events.filter(e=>e.event==='turn-end').map(e=>e.phase),[1,2,3]);
+  assert.equal(events.filter(e=>e.event==='llm-start'&&e.purpose==='auto-review').length,3);
+  assert.deepEqual(events.filter(e=>e.event==='tool-result').map(e=>[e.name,e.isError]),[['read',false],['write',false],['carry_memory_finish',false]]);
+  assert.ok(!JSON.stringify(events).includes('synthetic fixture'));
 });

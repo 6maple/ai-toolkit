@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync, existsSync } from 'node:fs';
+import { readFileSync, realpathSync, existsSync, appendFileSync } from 'node:fs';
 import { resolve, relative, dirname, join } from 'node:path';
 import { registerMemoryFinish } from '../../dsh-plugin-carry/src/memory-finish.mts';
 import { loadCarryMemory } from '../../dsh-plugin-carry/src/memory-store.mts';
@@ -6,14 +6,54 @@ import { maintenanceRole } from '../../dsh-plugin-carry/src/memory-prompts.mts';
 import { atomicJson, digest, inside } from './fs.mjs';
 import { memoryTarget } from './publication.mjs';
 
-export const inject = ['agents', 'tools', 'systemPrompt', 'sessions', 'permissionPresets'];
+export const inject = ['agents', 'tools', 'systemPrompt', 'sessions', 'permissionPresets', 'llm'];
 
 export function applyMaintenance(ctx, p) {
-  let agent, controller, phase = 0, active, invalid = false;
+  let agent, controller, readOnlyTools, phase = 0, active, invalid = false;
   const permission = () => agent.ctx.get('permissionPresets');
   const put = value => atomicJson(p.receipt, { runId: p.runId, requestId: p.requestId, ...value });
   const roots = [p.scope.root, p.folder, p.cwd].map(path => realpathSync(path));
   const stage = realpathSync(p.scope.root);
+  let callSequence = 0;
+  // Record only execution metadata, never prompt, tool arguments, or response text.
+  function trace(event, detail = {}) {
+    try { appendFileSync(p.diagnostics, JSON.stringify({ time: Date.now(), phase, event, ...detail }) + '\n'); }
+    catch { /* Diagnostic failure must not alter the native execution. */ }
+  }
+  ctx.on('llm/stream', async function* (options, next) {
+    if (!agent || !active || invalid || (options.sessionId && options.sessionId !== agent.id)) {
+      yield* next();
+      return;
+    }
+    const call = ++callSequence, started = Date.now(), purpose = options.purpose === 'auto-review' ? 'auto-review' : 'model';
+    trace('llm-start', { call, purpose, ...(purpose === 'model' ? { tools: options.tools?.map(tool => tool.name) ?? [] } : {}) });
+    let first = true, finish;
+    try {
+      for await (const chunk of next()) {
+        if (first) { trace('llm-first-chunk', { call, purpose, elapsedMs: Date.now() - started }); first = false; }
+        if (chunk.type === 'finish') finish = chunk.reason.kind;
+        yield chunk;
+      }
+    } catch (error) {
+      trace('llm-exception', { call, purpose, elapsedMs: Date.now() - started });
+      throw error;
+    } finally {
+      trace('llm-end', { call, purpose, finish: finish ?? 'no-finish', elapsedMs: Date.now() - started });
+    }
+  }, { global: true, prepend: true });
+  ctx.on('tools/result', (exec, result) => {
+    if (exec.agent !== agent || !active) return;
+    const code = result.error?.info?.code;
+    const message = result.error?.message ?? '';
+    const failure = !result.isError ? undefined
+      : message.startsWith('Carry maintenance:') ? 'maintenance-scope'
+      : /^Auto review rejected tool/u.test(message) ? 'auto-review-denied'
+      : /^Auto review of tool/u.test(message) ? 'auto-review-failed'
+      : /ENOENT|no such file|file not found/u.test(message) ? 'file-not-found'
+      : 'other';
+    trace('tool-result', { name: exec.name, isError: !!result.isError,
+      ...(failure ? { failure } : {}), ...(typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? { code } : {}) });
+  }, { global: true });
 
   function physical(raw) {
     if (typeof raw !== 'string' || !raw || raw.includes('\0')) throw new Error('Invalid file path');
@@ -50,6 +90,7 @@ export function applyMaintenance(ctx, p) {
     agent = created;
     try {
       agent.ctx.tools.restrict({ allow: ['read', 'write', 'edit'] });
+      readOnlyTools = agent.ctx.tools.restrict({ allow: ['read'] });
       controller = registerMemoryFinish(agent.ctx, agent, p.scope);
       agent.ctx.tools.guard(permitted);
       const perms = permission();
@@ -73,8 +114,10 @@ export function applyMaintenance(ctx, p) {
         c.phase !== phase + 1 || c.phase > 3 || typeof c.nonce !== 'string' || c.textHash !== digest(text) ||
         permission().current(agent.session) !== p.permission) throw new Error('Invalid maintenance stage binding');
       phase = c.phase;
+      if (phase === 2) { readOnlyTools?.(); readOnlyTools = undefined; }
       active = { phase, turn, nonce: c.nonce, sessionId: agent.id, messageId: message.id };
       controller.enter(phase);
+      trace('stage-claimed');
     } catch (error) {
       invalid = true;
       void put({ phase: phase + 1, error: String(error) });
@@ -82,6 +125,7 @@ export function applyMaintenance(ctx, p) {
   });
   ctx.on('session/event', async (session, event) => {
     if (invalid || !active || session.id !== agent?.id || event.type !== 'turn/end' || event.data.turn !== active.turn) return;
+    trace('turn-end', { reason: event.data.reason.kind });
     const settled = active;
     active = undefined;
     try {
