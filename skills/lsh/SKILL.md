@@ -1,7 +1,6 @@
 ---
 name: lsh
-description: ban
-disable-model-invocation: true
+description: ban auto use.
 ---
 
 # lsh — 私有 Skill 入口

@@ -1,0 +1,387 @@
+.userRow {
+  margin: 10px 0 8px auto;
+  max-width: min(85%, 680px);
+  overflow-wrap: anywhere;
+}
+
+/* 单列布局服从所在容器宽度，宽内容由自身滚动区域处理。 */
+.reply,
+.cardGrid,
+.taskCard,
+.assistantArchive,
+.questions,
+.question,
+.pendingDock,
+.pendingBody {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.reply {
+  display: grid;
+  gap: 10px;
+  padding-block: 8px 16px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.replyHeading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px 14px;
+}
+
+.replyName {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.replyText {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+
+.replyMarkdown {
+  margin: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+
+.taskLinks,
+.taskHeader,
+.composerActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.taskLinks {
+  flex-wrap: wrap;
+}
+
+.composerActions {
+  white-space: nowrap;
+}
+
+.composerActions .composerIconButton {
+  flex: none;
+  width: 28px;
+  padding-inline: 0;
+}
+
+.workbenchIcon {
+  transform: scaleX(-1);
+}
+
+.disabledComposerAction {
+  display: inline-flex;
+}
+
+.disabledComposerAction button {
+  pointer-events: none;
+}
+
+.taskHeader {
+  min-width: 0;
+}
+
+.taskHeaderTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.sidebar,
+.historyView {
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+}
+
+.sidebar {
+  padding: 14px 12px 20px;
+  height: 100%;
+  box-sizing: border-box;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+
+.historyView {
+  --carry-history-search-height: 54px;
+  box-sizing: border-box;
+  width: min(var(--dsh-chat-content-width, 920px), calc(100% - 32px));
+  margin-inline: auto;
+  padding-block: 4px 24px;
+}
+
+.group + .group {
+  padding-top: 20px;
+  margin-top: 20px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.groupHeading {
+  min-width: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  margin-bottom: 9px;
+}
+
+.groupTitle {
+  min-width: 0;
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.cardGrid {
+  display: grid;
+  gap: 8px;
+}
+
+.taskCard {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  min-width: 0;
+  width: 100%;
+  padding: 10px 12px;
+  text-align: start;
+  font: inherit;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-card-fill);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  cursor: pointer;
+}
+
+.taskCard:hover {
+  background: var(--dsw-alias-card-fill-hover);
+}
+
+.taskCard[aria-current='page'] {
+  background: var(--dsw-alias-card-fill-hover);
+  border-color: var(--dsw-alias-border-selected);
+}
+
+.taskCard:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+.cardHeader {
+  min-width: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.cardTitle {
+  font-size: 13px;
+  line-height: 19px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.cardArrow {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.cardSummary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.cardTime,
+.empty {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.cardTime {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 命令插槽的外层行由 DSH 建立。只移除明确标记过的 Carry 行。 */
+:global([data-chat-flow-kind='command']:has([data-carry-display-cleared])) {
+  display: none;
+}
+
+.historyFilters,
+.historyMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block-end: 12px;
+}
+
+.historyFilters input,
+.historyFilters select {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 30px;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  color: inherit;
+  background: var(--dsw-alias-card-fill);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  font: inherit;
+  font-size: 13px;
+}
+
+.historyFilters input[type='search'] {
+  flex: 1 0 min(100%, 185px);
+}
+
+.historyMeta {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.archiveSearch {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-block-size: var(--carry-history-search-height);
+  padding-block: 8px;
+  background: var(--dsw-alias-bg-base);
+}
+
+/* DSH 代码块的原生粘性工具栏从历史搜索框下方开始。 */
+.historyView :has(> :global([data-code-block-banner])) {
+  top: var(--carry-history-search-height);
+}
+
+.archiveSearchInput {
+  width: 100%;
+}
+
+.assistantArchive {
+  display: grid;
+  gap: 14px;
+  justify-items: start;
+}
+
+.archiveMessage {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 82px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding-block-start: 12px;
+  border-block-start: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.archiveUser {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.historyBody {
+  display: contents;
+}
+
+::highlight(carry-history-match) {
+  background-color: Mark;
+  color: MarkText;
+}
+
+.archiveMessage .historyMeta {
+  margin-block-end: 5px;
+}
+
+.more {
+  margin-block-start: 16px;
+}
+
+.questions {
+  display:grid;
+  gap:10px;
+  border-inline-start:2px solid var(--dsw-alias-border-selected);
+  padding-inline-start:12px;
+  min-width:0;
+}
+.question {
+  display:grid;
+  gap:8px;
+  min-width:0;
+  padding:10px 0;
+  border-block-end:0.5px solid var(--dsw-alias-border-l2);
+}
+.question button {justify-self:start;}
+.answerInput {
+  width:100%;
+  box-sizing:border-box;
+  min-height:64px;
+  resize:vertical;
+  border:1px solid var(--dsw-alias-border-l2);
+  border-radius:var(--dsw-radius-md);
+  color:inherit;
+  background:var(--dsw-alias-card-fill);
+  font:inherit;
+  padding:8px;
+}
+.actionNotice {margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);white-space:normal;overflow-wrap:anywhere;}
+:global([data-chat-flow-kind='carry-natural-reply']:has([data-carry-display-cleared])) {display:none;}
+.memoryControls {display:flex;flex-wrap:wrap;gap:6px;margin-block-end:12px;align-items:center;}
+
+.pendingDock {display:grid;gap:8px;min-width:0;color:var(--dsw-alias-label-primary);padding:6px 0;}
+.pendingBody {max-height: min(38vh,420px);overflow:auto;display:grid;gap:12px;scrollbar-gutter:stable;}
+
+/* Narrow workbench: keep ordinary actions and task state on the same row. */
+.sidebar { padding: 7px 8px 12px; }
+.sidebar .group + .group { margin-top: 9px; padding-top: 9px; }
+.sidebar .groupHeading { gap: 3px 5px; margin-bottom: 5px; align-items:center; }
+.sidebar .groupTitle { flex:1 1 90px; min-width:0; font-size:12px; line-height:16px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.sidebar .status { gap:3px; white-space:nowrap; font-size:11px; line-height:16px; }
+.sidebar .taskLinks { gap:3px; flex:0 0 auto; }
+.sidebar .taskLinks button { min-width:24px; padding-inline:5px; }
+.sidebar .memoryControls { gap:4px; margin-bottom:6px; }
+.sidebar .historyFilters { gap:4px; margin-bottom:6px; }
+.sidebar .historyFilters input,.sidebar .historyFilters select { min-height:26px; padding:2px 5px; font-size:11px; }
+.sidebar .historyFilters input[type='search'] { flex:1 1 74px; }
+.sidebar .historyFilters select { flex:0 1 95px; }
+.sidebar .historyFilters input[type='date'] { flex:1 1 90px; }
+.sidebar .cardGrid { gap:4px; }
+.sidebar .taskCard { padding:5px 7px; gap:1px; }
+.sidebar .cardTitle { font-size:12px; line-height:17px; }
+.sidebar .cardSummary,.sidebar .cardTime { font-size:11px; line-height:15px; }
+.readOnlyComposer { display:flex; align-items:center; justify-content:center; gap:8px; padding:8px; color:var(--dsw-alias-label-secondary); font-size:12px; }
+.modeError { color:var(--dsw-alias-label-secondary); font-size:11px; }
+
+.cardMeta { display:flex; align-items:center; justify-content:space-between; gap:5px; min-width:0; }
+.cardMeta .cardSummary { min-width:0; flex:1; -webkit-line-clamp:1; }
+.cardMeta .cardTime { flex:none; white-space:nowrap; }

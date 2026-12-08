@@ -84,6 +84,6 @@ code/brain/doc/base/
 | [code/brain/doc/](../code/brain/doc/) | brain 版本化 Requirements / Contract / Acceptance / Design 与历史 evidence。 |
 | [Brain Codex 插件设计](../code/brain-codex-plugin/doc/codex-plugin.md) | Codex 宿主接入的需求、契约和设计依据。 |
 | [Brain Skill CLI 设计草稿](../code/brain-skill-toolkit-cli/doc/brain-skill-toolkit-design-draft.md) | CLI 和 Skill 的设计草稿及历史审核要点。 |
-| [dsh-plugin-copilot Base](../code/dsh-plugin-copilot/doc/base/README.md) | Copilot 的立项背景、目的与原始讨论入口。 |
+| [dsh-plugin-carry Base](../code/dsh-plugin-carry/doc/base/README.md) | Carry 的立项背景、目的与原始讨论入口。 |
 
 新增通用规则时，先判断它在其他项目是否仍自然成立：跨领域认知原则进入 `ai-think/core.md`，软件领域的跨阶段稳定原则进入 `ai-think/software-core.md`，阶段顺序和 Gate 进入 `ai-think/software-workflow.md`；只有 ai-toolkit 自身约定进入 `design-rule.md`。具体组件的产品规范保留在 `code/<capability>/doc/`。

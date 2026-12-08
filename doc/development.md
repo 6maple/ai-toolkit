@@ -17,4 +17,4 @@
 
 ## 开始做 Copilot
 
-从 [dsh-plugin-copilot](../code/dsh-plugin-copilot/README.md) 进入。插件的依据、前期讨论和既有 DSH 接入代码都从那里查找。
+从 [dsh-plugin-carry](../code/dsh-plugin-carry/README.md) 进入。插件的依据、前期讨论和既有 DSH 接入代码都从那里查找。

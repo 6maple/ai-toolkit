@@ -15,7 +15,7 @@ A monorepo of tools, skills, and host plugins for AI agents. Start with the comp
 | [code/brain-claude-plugin](code/brain-claude-plugin/README.md) | Brain integration for Claude Code. |
 | [code/brain-dsh-plugin](code/brain-dsh-plugin/README.md) | Brain integration for DSH. |
 | [code/brain-web](code/brain-web/README.md) | Local browser for Brain data. |
-| [code/dsh-plugin-copilot](code/dsh-plugin-copilot/README.md) | DSH Copilot design and development entry. |
+| [code/dsh-plugin-carry](code/dsh-plugin-carry/README.md) | DSH Carry design and development entry. |
 | [code/custom-dsh-plugin](code/custom-dsh-plugin/README.md) | DSH approval review plugin. |
 | [code/router-creator](code/router-creator/README.md) | DSH creator-mode agent preset and supporting tools. |
 | [skills/lsh](skills/lsh/README.md) | Explicit-only local Skill discovery, use, management and on-demand dependency checks; [install guide](skills/lsh/INSTALL.md), [bundled Skill link manager](skills/lsh/LINK-SKILLS.md), and [original background and goals](skills/lsh/BASE.md). |
