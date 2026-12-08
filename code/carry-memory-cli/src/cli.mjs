@@ -11,11 +11,13 @@ const HELP_TEXT = `Usage:
   carry-memory explicit [text] [options]
   carry-memory note [text] [options]
   carry-memory paths [options]
+  carry-memory status <submission-id> [options]
 
 Subcommands:
   explicit    Submit an explicit user request to remember, update, or forget
   note        Submit an assistant-discovered durable observation or clue
   paths       Print resolved Carry memory paths for the current workspace
+  status      Read the last recorded state of a submitted request
 
 Input options (explicit / note):
   --stdin                 Read submission text from standard input
@@ -27,7 +29,7 @@ Common options:
   --brain-root <dir>      Carry memory root directory (overrides CARRY_BRAIN_ROOT)
   --host <name>           Host identifier (e.g. codex, claude-code, agy)
   --log <path>            Diagnostic JSONL output only; does not queue a submission
-  --json                  Output JSON (for paths)
+  --json                  Output JSON (for paths or status)
   -h, --help              Show this help message
   -v, --version           Show CLI version
 `;
@@ -144,7 +146,7 @@ export async function runCli(argv, io = {}) {
 
   const [command, ...rest] = positionals;
 
-  if (command !== 'explicit' && command !== 'note' && command !== 'paths') {
+  if (command !== 'explicit' && command !== 'note' && command !== 'paths' && command !== 'status') {
     stderr.write(`Error: Unknown subcommand "${command}".\n`);
     stderr.write('Run "carry-memory --help" for usage.\n');
     return 2;
@@ -154,7 +156,7 @@ export async function runCli(argv, io = {}) {
     stderr.write('Error: --no-project and --workspace are mutually exclusive.\n');
     return 2;
   }
-  const workspaceInput = values['no-project'] ? null : values.workspace ? resolve(cwd, values.workspace) : cwd;
+  const workspaceInput = command === 'status' || values['no-project'] ? null : values.workspace ? resolve(cwd, values.workspace) : cwd;
   const scope = await resolveMemoryScope(workspaceInput, {
     brainRoot: values['brain-root'],
     env,
@@ -163,6 +165,34 @@ export async function runCli(argv, io = {}) {
   if (scope.workspaceError) {
     stderr.write(`Error: Invalid workspace "${workspaceInput}": ${scope.workspaceError}\n`);
     return 2;
+  }
+
+  if (command === 'status') {
+    const id = rest[0];
+    if (rest.length !== 1 || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id) ||
+        values.stdin || values.file || values.log || values.workspace !== undefined || values['no-project']) {
+      stderr.write('Error: status requires one submission ID.\n');
+      return 2;
+    }
+    try {
+      let state;
+      try {
+        state = JSON.parse(await readFile(join(scope.root, 'receipts', id + '.json'), 'utf8'));
+        if (state.id !== id || !['queued','running','completed','failed','rejected'].includes(state.state)) throw new Error('Invalid status receipt');
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        for (const dir of ['accepted', 'submissions']) {
+          try {
+            await readFile(join(scope.root, dir, id + '.json'), 'utf8');
+            state = { id, state: 'queued' };
+            break;
+          } catch (error) { if (error.code !== 'ENOENT') throw error; }
+        }
+      }
+      if (!state) { stderr.write('Error: Submission not found.\n'); return 1; }
+      stdout.write(values.json ? JSON.stringify(state) + '\n' : id + ': ' + state.state + (state.report ? '\n' + state.report : '') + '\n');
+      return 0;
+    } catch (error) { stderr.write('Error: ' + error.message + '\n'); return 1; }
   }
 
   if (command === 'paths') {
@@ -188,7 +218,7 @@ export async function runCli(argv, io = {}) {
   }
 
   if (values.json) {
-    stderr.write(`Error: --json is only supported with "paths".\n`);
+    stderr.write(`Error: --json is only supported with "paths" or "status".\n`);
     return 2;
   }
 

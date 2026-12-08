@@ -1,4 +1,4 @@
-import { mkdir, open, readFile, readdir, rename, rm } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir, link, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -40,7 +40,8 @@ export async function publishSubmission(root, record) {
     } finally {
       await file.close();
     }
-    await rename(temporary, destination);
+    await link(temporary, destination);
+    await rm(temporary).catch(() => {});
     return destination;
   } catch (error) {
     if (file) await rm(temporary, { force: true }).catch(() => {});
