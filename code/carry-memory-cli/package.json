@@ -1,0 +1,16 @@
+{
+  "name": "carry-memory-cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cross-host CLI for Carry long-term memory submission and path resolution.",
+  "type": "module",
+  "bin": {
+    "carry-memory": "./bin/carry-memory.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
