@@ -2,6 +2,7 @@ import { readFile, access } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parse } from 'yaml';
+import { automaticSettings } from './scheduled-cycle.mjs';
 
 export async function loadConfig(path, env = process.env) {
   const rows = parse(await readFile(path, 'utf8'));
@@ -23,5 +24,5 @@ export async function loadConfig(path, env = process.env) {
     try { await access(credentialPath); patches.unshift({ id: 'credentials', config: { path: credentialPath, watch: false } }); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
-  return { provider, model, command, permission, timeoutMs, patches, env };
+  return { provider, model, command, permission, timeoutMs, patches, env, automatic: automaticSettings(c.memoryMaintenanceAutoScan) };
 }

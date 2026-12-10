@@ -221,3 +221,20 @@ test('global-only submissions have no project; concurrent producers preserve eve
     await rm(workspace, { recursive: true, force: true });
   }
 });
+
+test('scan uses the shared inbox and existing status without creating a queue',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'carry-scan-cli-'));
+ try{
+  const io=makeIo({env:{CARRY_BRAIN_ROOT:root}});
+  assert.equal(await runCli(['scan'],io),0,io.err);
+  const [name]=await listSubmissionFiles(root);
+  const record=await readSubmission(root,name);
+  assert.equal(record.kind,'scan');
+  assert.match(io.out,new RegExp(record.id));
+  assert.equal(await exists(join(root,'maintenance.sqlite')),false);
+  const status=makeIo({env:{CARRY_BRAIN_ROOT:root}});
+  assert.equal(await runCli(['status',record.id,'--json'],status),0,status.err);
+  assert.equal(JSON.parse(status.out).state,'queued');
+  assert.equal(await runCli(['scan','unexpected'],makeIo({env:{CARRY_BRAIN_ROOT:root}})),2);
+ }finally{await rm(root,{recursive:true,force:true})}
+});

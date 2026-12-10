@@ -20,8 +20,8 @@ import { openJournal } from './run-control.mts';
 import { createWorkflowCommand, resumeSavedWorkflow } from './workflow-host.mts';
 import { registerCarryContext } from './shared-context.mts';
 import { openRunStore } from './store.mts';
-import { CarryMemoryService, createGlobalMemoryMaintenance } from './memory-maintenance.mts';
-import { runIndependentMaintenance } from './memory-agent.mts';
+import { CarryMemoryService } from './memory-maintenance.mts';
+import { createExternalMemoryRuntime } from './memory-external.mts';
 import { createAssistantIngress } from './assistant-ingress.mts';
 import { isCarryWorkSession,isOriginalAssistant } from './work-role.mts';
 import { admitCorrection,correctionBlocks,readCorrections } from './corrections.mts';
@@ -44,6 +44,7 @@ export async function apply(ctx: Context, config: CarryConfig = {}) {
 
 export async function installCarry(ctx: Context, config: CarryConfig, appendRecord: CarryLogWriter) {
   const home = resolve(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'));
+  config={...config,memoryRoot:resolve(config.memoryRoot ?? process.env.CARRY_BRAIN_ROOT ?? join(homedir(),'.carry-brain'))};
   const database = resolve(config.stateFile ?? join(home, 'storages', name, 'runs.sqlite'));
   // 先创建 SQLite 文件所在目录，首次加载插件时也能打开数据库。
   await mkdir(dirname(database), { recursive: true });
@@ -53,7 +54,7 @@ export async function installCarry(ctx: Context, config: CarryConfig, appendReco
   const traceSessions=new Set<string>();
   function traceAgent(session:Session){return traceSessions.has(session.id)||!!(session.header.parentSession&&traceSessions.has(session.header.parentSession));}
   function tracePublishedAgent(agent:Agent){return traceAgent(agent.session)||(config.workflowPath===undefined&&isOriginalAssistant(agent.session))||isCarryWorkSession(agent.session);}
-  trace('carry.start',{database,diagnosticsFile,memoryRoot:config.memoryRoot??join(homedir(),'.carry-brain'),assistantIngress:config.workflowPath===undefined,maintenancePreset:config.memoryMaintenancePreset,maintenanceProvider:config.memoryMaintenanceProvider,maintenanceModel:config.memoryMaintenanceModel,maintenancePermission:config.memoryMaintenancePermissionPreset??'auto',automatic:config.memoryMaintenanceAutomatic??true});
+  trace('carry.start',{database,diagnosticsFile,memoryRoot:config.memoryRoot??join(homedir(),'.carry-brain'),assistantIngress:config.workflowPath===undefined,maintenanceOwner:'independent-service'});
   // 单会话旧流程与当前流程各用自己的表，保存在同一个 SQLite 文件中。
   const store = openRunStore(database);
   const journal = openJournal(database);
@@ -73,31 +74,14 @@ export async function installCarry(ctx: Context, config: CarryConfig, appendReco
   const lifetime = new AbortController();
   // 原生命令只负责提交；工作与输出由 DSH 的后台任务承接。
   const jobs = createCarryJobs(ctx.jobs, runCarry, lifetime.signal, writeRecord,command=>ctx.sessions.flush(command.parent.session));
-  let maintenance: ReturnType<typeof createGlobalMemoryMaintenance>;
-  try {
-    const memoryRoot=resolve(config.memoryRoot ?? join(homedir(), '.carry-brain'));
-    maintenance = createGlobalMemoryMaintenance({ ctx, root: memoryRoot, intervalMs: config.memoryMaintenanceIntervalMs ?? 86_400_000, automatic: config.memoryMaintenanceAutomatic ?? true,
-      signal: lifetime.signal, writeRecord, trace, run: (owner,workspace,batch,signal,sources)=>runIndependentMaintenance(ctx,{owner,workspace,memoryRoot,batch,signal,sources,writeRecord,preset:config.memoryMaintenancePreset,permissionPreset:config.memoryMaintenancePermissionPreset??'auto',agentOptions:{provider:config.memoryMaintenanceProvider,model:config.memoryMaintenanceModel}}), maxChars: config.memoryMaintenanceMaxChars });
-  } catch (error) {
-    const reason = 'Carry 记忆维护不可用：' + String(error);
-    trace('memory.unavailable',errorDetails(error));
-    ctx.logger?.warn(reason);
-    maintenance = {
-      async maintain() { throw new Error(reason); },
-      maintainAll() { throw new Error(reason); },
-      async registerSource() { throw new Error(reason); },
-      status:()=>({automatic:false,intervalMs:0,sources:[],requests:[],counts:{pending:0,running:0,failed:0,completed:0},unavailableReason:reason}),
-      async submitExplicit() { throw new Error(reason); },
-      explicitRequest(){return undefined;},
-      async kick() {}, async stop() {},
-    };
-  }
+  const memoryRoot=resolve(config.memoryRoot ?? process.env.CARRY_BRAIN_ROOT ?? join(homedir(), '.carry-brain'));
+  const maintenance=createExternalMemoryRuntime({ctx,root:memoryRoot,signal:lifetime.signal,writeRecord,
+    async readImage(ref){const attachments=(ctx.get as unknown as (key:string)=>{readImage(ref:unknown):Promise<{data:Uint8Array;ref:{mediaType:string}}> }|undefined)?.call(ctx,'attachments');
+      if(!attachments)throw Error('Original attachment service unavailable');return attachments.readImage(ref);}});
   if(ctx.reflect) new CarryMemoryService(ctx,maintenance);
   async function persist(command:CarryCommand){
     traceSessions.add(command.parent.id);
     trace('delegation.persist.begin',{sessionId:command.parent.id,commandId:command.commandId,sourceSeq:command.commandSeq,rawChars:command.rawInput.length,attachments:command.attachments?.length??0});
-    try { await maintenance.registerSource(command.parent); }
-    catch(error){ctx.logger?.warn('Carry 委托已受理，记忆来源登记失败：'+String(error));}
     if (config.workflowPath !== undefined) {
       if (command.attachments?.length) throw new Error('旧流程暂不支持附件，请使用默认流程');
       return;
@@ -116,7 +100,7 @@ export async function installCarry(ctx: Context, config: CarryConfig, appendReco
   }
   const ingress=makeCommandIngress(jobs.submit,persist);
   const assistant=createAssistantIngress({ctx,enabled:config.workflowPath===undefined,memoryRoot:config.memoryRoot,signal:lifetime.signal,
-    readEntries:agent=>readEntries(agent.session),persist,submit:jobs.submit,registerSource:maintenance.registerSource,
+    readEntries:agent=>readEntries(agent.session),persist,submit:jobs.submit,
     remember:maintenance.submitExplicit,memorySubmitted:(owner,seq)=>!!maintenance.explicitRequest(owner,seq),writeRecord,
     notifyCorrection,cancelInactive});
   async function notifyCorrection(agent:Agent,entry:Entry,row:ReturnType<typeof readCorrections>[number],signal:AbortSignal){
@@ -319,31 +303,20 @@ export async function installCarry(ctx: Context, config: CarryConfig, appendReco
       },
     }));
     add(ctx.commands.register({
-      name: 'carry-memory', description: '提交全局记忆增量维护',
+      name: 'carry-memory', description: '提交一次手动会话扫描',
       async handler({ agent }) {
         try { return { kind: 'success', text: await maintenance.maintain(agent) }; }
         catch (error) { return { kind: 'error', text: String(error) }; }
       },
     }));
     add(ctx.commands.register({
-      name:'carry-memory-status',description:'查看全局记忆维护来源、队列及近期结果',
-      handler({agent}){
+      name:'carry-memory-status',description:'查看统一记忆服务近期请求回执',
+      async handler({agent}){
         if(ctx.agents.get(agent.id)!==agent||!isOriginalAssistant(agent.session))return {kind:'error',text:'请在原助手查看全局维护状态'};
-        const status=maintenance.status();
-        if(status.unavailableReason)return {kind:'error',text:status.unavailableReason};
-        const modelDescription=config.memoryMaintenanceProvider&&config.memoryMaintenanceModel?config.memoryMaintenanceProvider+'/'+config.memoryMaintenanceModel:config.memoryMaintenanceProvider||config.memoryMaintenanceModel?'配置不完整（需同时指定 provider 和 model）':'DSH 当前默认模型';
-        const lines=[
-          '全局记忆维护',
-          '自动维护：'+(status.automatic&&status.intervalMs>0?'已启用（间隔 '+status.intervalMs/60000+' 分钟）':'未启用'),
-          '已登记来源：'+status.sources.length,
-          '队列：待处理 '+status.counts.pending+'，运行 '+status.counts.running+'，失败 '+status.counts.failed+'，完成 '+status.counts.completed,
-          '独立维护 Agent：'+(config.memoryMaintenancePreset??'DSH 当前默认预设')+'；'+modelDescription+'（实际可用性以运行结果为准）',
-          '权限预设：'+(config.memoryMaintenancePermissionPreset??'auto'),
-          '最近维护记录（至多 10 项）：',
-          ...status.requests.slice(0,10).map(r=>[r.id,r.owner,r.kind,r.state,r.finishedAt?new Date(Number(r.finishedAt)).toLocaleString():'',r.report?String(r.report).slice(0,600):''].filter(Boolean).join(' · ')),
-          '提交全局增量维护：/carry-memory',
-        ];
-        return {kind:'success',text:lines.join('\n')};
+        const rows=await maintenance.status();
+        return {kind:'success',text:['全局记忆维护请求（最近10项；回执不代表服务当前在线）',
+          ...rows.map(r=>[r.id,r.kind,r.state,r.updatedAt,r.report??''].filter(Boolean).join(' · ')),
+          '手动扫描：/carry-memory；指定请求可用 carry-memory status 查询'].join('\n')};
       },
     }));
     // 将清理函数交给 Cordis，卸载或热重载时调用。

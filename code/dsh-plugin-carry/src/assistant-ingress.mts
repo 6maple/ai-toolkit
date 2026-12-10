@@ -21,15 +21,15 @@ export const assistantRole = `## Carry 助手职责
 
 用户询问进展、结果、续作或任务有待决定的问题时，使用 carry_tasks 取得实际记录，按需回查完整结果或问题。向用户说明完整待决定问题及依据，等待用户答复；收到对应答复时使用 carry_correct 并指定问题编号。用户纠正已有未完成工作时，先据任务记录确定对象和影响范围，仍不能确定才询问用户，再用 carry_correct 传递实际纠正。用户明确要求停止运行中的工作时，确定对应实际任务并使用宿主停止能力；明确要求取消已等待决定或中断的委托时使用 carry_cancel。根据实际状态和已发生的操作报告结果。
 
-按记忆入口读取并落实适用的长期要求。用户明确要求保存或修订长期记忆时，调用 carry_remember 提交对应原始消息；新的有效要求立即用于当前工作，实际保存完成后才报告已保存。`;
+按记忆入口读取并落实适用的长期要求。用户明确要求保存、修订或遗忘长期记忆时，调用 carry_remember 提交对应原始消息；工作中确认对未来会话有重要价值的认识时，主动提交 note，说明依据及适用条件；新的有效要求立即用于当前工作，实际保存完成后才报告已保存。`;
 
 export function createAssistantIngress(options:{
   ctx:Context;enabled?:boolean;memoryRoot?:string;signal:AbortSignal;
   readEntries(agent:Agent):Record<string,Entry>;
   persist(command:CarryCommand):Promise<void>;
   submit(command:CarryCommand):CommandResult|Promise<CommandResult>;
-  registerSource(agent:Agent):Promise<void>;
-  remember(agent:Agent,key:string,text:string):Promise<{id:string;state:string;report?:string|null}>;
+  registerSource?(agent:Agent):Promise<void>;
+  remember(agent:Agent,key:string,text:string,note?:string):Promise<{id:string;state:string;report?:string|null}>;
   memorySubmitted(owner:string,seq:number):boolean;
   writeRecord:CarryLogWriter;
   notifyCorrection?(agent:Agent,entry:Entry,row:ReturnType<typeof readCorrections>[number],signal:AbortSignal):void|string|Promise<void|string>;
@@ -50,7 +50,7 @@ export function createAssistantIngress(options:{
   function observe(session:Agent['session'],event:SessionEvent){
     const agent=ctx.agents.get(session.id);
     if(!agent)return;
-    if(event.type==='user/message'&&event.data.source.kind==='user'&&eligible(agent)&&active.get(agent)?.ids.has(event.data.id)&&!registeredSources.has(agent)){
+    if(event.type==='user/message'&&event.data.source.kind==='user'&&options.registerSource&&eligible(agent)&&active.get(agent)?.ids.has(event.data.id)&&!registeredSources.has(agent)){
       // A real new user interaction admits this conversation, not merely opening an old session.
       registeredSources.add(agent);
       void options.registerSource(agent).catch(error=>{registeredSources.delete(agent);ctx.logger?.warn('Carry 记忆来源登记失败：'+String(error));});
@@ -137,15 +137,17 @@ export function createAssistantIngress(options:{
         }
       },{when:context=>when(context)&&pendingSource(seq=>!!options.readEntries(agent)['carry-user-'+seq]?.jobId)}));
       off.push(agent.ctx.tools.register({
-        name:'carry_remember',description:'用户明确要求保存或修订长期记忆时，将实际原始消息提交全局维护队列。返回请求状态，排队并不等于已经保存。sourceSeq 仅在多条原始消息时指定。',
-        parameters:{type:'object',properties:{sourceSeq:sourceParam},additionalProperties:false},output,
+        name:'carry_remember',description:'提交长期记忆。用户明确要求时提交对应原话；主动发现长期有效认识时填写 note，说明对象、依据、结论及适用条件。排队并不等于已保存。sourceSeq 仅在多条原始消息时指定。',
+        parameters:{type:'object',properties:{sourceSeq:sourceParam,note:{type:'string',minLength:1}},additionalProperties:false},output,
         async execute(args,exec){
           exec.signal.throwIfAborted();verify(agent,exec.agent);
           const raw=source(agent,args&&typeof args==='object'&&'sourceSeq' in args?args.sourceSeq:undefined);
-          const result=await options.remember(agent,JSON.stringify([agent.id,raw.seq]),raw.text);
+          const note=args&&typeof args==='object'&&'note' in args?args.note:undefined;
+          if(note!==undefined&&(typeof note!=='string'||!note.trim()))throw Error('缺少有效的主动记忆认识');
+          const result=await options.remember(agent,JSON.stringify([agent.id,raw.seq]),raw.text,note);
           return {text:'记忆请求 '+result.id+'；实际状态：'+result.state+(result.report?'\n实际维护报告：'+result.report:'')};
         }
-      },{when:context=>when(context)&&pendingSource(seq=>options.memorySubmitted(agent.id,seq))}));
+      },{when:context=>when(context)&&pendingSource(seq=>options.registerSource?options.memorySubmitted(agent.id,seq):false)}));
       off.push(agent.ctx.tools.register({
         name:'carry_correct',
         description:'保存并传递用户对已有工作任务的实际答复或纠正。commandId 来自本助手任务记录；回答待决定问题时指定 questionId，程序按实际提问任务关联答复；其他纠正指定 target。已结束委托的返工使用关联续作。sourceSeq 仅在多条原话时选择。',

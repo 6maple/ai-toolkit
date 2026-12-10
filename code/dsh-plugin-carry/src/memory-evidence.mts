@@ -20,7 +20,7 @@ export function evidenceRanges(batch:MemoryBatch,sources:readonly MemorySource[]
     return {source,beforeSeq};
   }).filter(({source,beforeSeq})=>beforeSeq>source.inheritedEventCount);
 }
-function isWorkEvent(event:SessionEvent){
+export function isWorkEvent(event:SessionEvent){
   if(['user/message','assistant/message','turn/start','turn/end','tool/call','tool/result','assistant/attempt','tool/code-dispatch','command/run','command/result'].includes(event.type))return true;
   const record=pluginRecordOf(event);
   return !!record&&['plugin:carry/view','plugin:carry/question','plugin:carry/correction','plugin:carry/task-origin'].includes(record.type);

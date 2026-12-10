@@ -17,7 +17,7 @@ pi -e 'D:/Workspace/ai-projects/ai-toolkit/code/pi-plugin-carry/index.ts'
 
 单独发送 `/carry` 开启或退出当前会话的 Carry 模式。开启后用普通输入发送委托和纠正。入口调用后能看到 Carry 阶段状态。如果原模型没有调用入口，会显示「Carry 未启动」。
 
-普通 Pi 对话及认知子会话都可查用全局和项目记忆，并通过 `tool_search` 按需发现 `carry_remember`。认知从 C2 开放工具发现。记忆维护的专用工具按 M1/M2/M3 分别提供 read、read/write、read/write/finish，finish 必须是本轮最后一个成功的工具操作。实际保存结果在检视、写入和回读后返回原会话。默认记忆目录为 `~/.carry-pi-candidate`，上面的试用命令使用临时目录。
+普通 Pi 对话及认知子会话都可查用全局和项目记忆，并通过 `tool_search` 按需发现 `carry_remember`。认知从 C2 开放工具发现。明确记忆及主动发现的长期认识均提交独立 carry-memory-service，保留用户原话、实际会话前文和附件；维护完成后向原会话显示回执。默认记忆目录与 DSH、CLI 一致，使用 ~/.carry-brain，CARRY_BRAIN_ROOT 可统一覆盖；CARRY_PI_MEMORY_ROOT 用于显式指定试用根。上述临时根的实际记忆维护须由使用同一根的隔离服务执行。Pi 不再创建本地维护者，也不作为第一版自动扫描来源。
 
 ## 本地开发
 

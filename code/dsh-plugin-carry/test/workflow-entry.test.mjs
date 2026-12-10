@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { name } from '../lib/index.js';
 import { installCarry } from '../src/index.mts';
+import { openService } from '../../carry-memory-service/src/service.mjs';
+import { createScheduledCycle } from '../../carry-memory-service/src/scheduled-cycle.mjs';
 import { makeJobsStub } from './host-stub.mjs';
 
 async function runNativeEntry(mode, attachments = [], rawInput = '  看看导出为什么慢\n', restartAt = 0, maintenanceOnly = false, natural = false, questionMode = false,deliveryFault = false,stageWait = false) {
@@ -289,31 +291,38 @@ async function runNativeEntry(mode, attachments = [], rawInput = '  看看导出
     assert.equal(name, 'dsh-plugin-carry');
     await installCarry(ctx, { stateFile, memoryRoot, memoryMaintenancePreset:'fixture',memoryMaintenanceProvider:'fixture',memoryMaintenanceModel:'fixture' }, writeRecord);
     if (maintenanceOnly) {
-      parent.session.append('sandbox/mode', {mode});
-      parent.session.append('user/message', {id:'preference',source:{kind:'user'},content:[{type:'text',text:'明确长期偏好'}]});
-      const completion=Promise.withResolvers();
-      emitter.on('session/event',(session,event)=>{
-        if(session===parent.session&&event.type==='plugin:carry/memory-batch') completion.resolve(event);
-      });
-      firstAgent.resolve();
-      const accepted=await definitions.get('carry-memory').handler({agent:parent});
-      assert.match(accepted.text,/已受理/);
-      const record=await completion.promise;
-      assert.deepEqual(permissionSelections,[{session:created[0].id,name:'auto'}]);
-      const status=definitions.get('carry-memory-status').handler({agent:parent});
-      assert.equal(status.kind,'success');
-      assert.match(status.text,/完成 1/);
-      assert.match(status.text,/权限预设：auto/);
-      assert.match(record.data.report,/实际核对完成/);
-      assert.equal(created[0].parent,undefined);
-      assert.equal(cold.get(created[0].id).session.header.origin,undefined);
-      assert.equal(cold.get(created[0].id).session.header.delegationDepth,0);
-      assert.equal(cold.get(created[0].id).session.header.agentPreset,'fixture');
-      assert.deepEqual(calls.map(call=>call.source.step),[1,2,3]);
-      assert.equal(new Set(calls.map(call=>call.child)).size,1);
-      assert.equal(agents.size,1);
-      assert.equal(await readFile(join(memoryRoot,'global','USER.md'),'utf8'),'已保存的长期偏好');
-      assert.equal(brainReads.size,0);
+      // Installed Carry must submit without owning the maintenance queue.
+      const service=await openService(memoryRoot,{async run({record,scope}){
+        assert.ok(record.native||record.kind==='automatic');
+        await writeFile(join(scope.globalDir,'USER.md'),'已保存的长期偏好');
+        return {session:'fixed-service',report:'实际核对完成'};
+      }});
+      try{
+        parent.session.append('sandbox/mode',{mode});
+        parent.session.append('turn/start',{turn:1});
+        const message={id:'preference',source:{kind:'user'},content:[{type:'text',text:'明确长期偏好'}]};
+        emitter.emit('agent/inbox/claimed',{agent:parent,message,turn:1});
+        parent.session.append('user/message',message);
+        const signal=new AbortController().signal;
+        const tool=tools.get(parent.id).get('carry_remember');
+        const reply=await tool.execute({},{agent:parent,signal});
+        assert.match(reply.text,/pending/);
+        assert.match((await tool.execute({note:'经过核对的长期认识'},{agent:parent,signal})).text,/pending/);
+        const accepted=await definitions.get('carry-memory').handler({agent:parent});
+        assert.match(accepted.text,/已受理/);
+        const id=accepted.text.match(/[0-9a-f]{8}-[0-9a-f-]{27}/)[0];
+        const scheduler=createScheduledCycle(memoryRoot,{service,settings:null,select:async()=>assert.fail('no authorized source')});
+        await scheduler.tick();
+        const status=await definitions.get('carry-memory-status').handler({agent:parent});
+        assert.equal(status.kind,'success');assert.match(status.text,/completed/);assert.match(status.text,/rejected/);
+        assert.equal(JSON.parse(await readFile(join(memoryRoot,'receipts',id+'.json'),'utf8')).state,'rejected');
+        const deadline=Date.now()+5000;
+        while(parent.session.snapshotEvents().filter(e=>e.type==='plugin:carry/memory-batch').length<2&&Date.now()<deadline)await new Promise(r=>setTimeout(r,50));
+        const reports=parent.session.snapshotEvents().filter(e=>e.type==='plugin:carry/memory-batch');
+        assert.equal(reports.length,2);assert.ok(reports.every(e=>e.data.report.includes('实际核对完成')));
+        assert.equal(created.length,0);assert.equal(calls.length,0);
+        assert.equal(await readFile(join(memoryRoot,'global','USER.md'),'utf8'),'已保存的长期偏好');
+      }finally{service.close()}
       return;
     }
     if(natural){
@@ -688,7 +697,7 @@ test('只有附件的委托也能送入两个会话', async () => {
   ], '');
 });
 
-test('原生维护入口的三轮使用同一会话并在释放后保存真实结果', {timeout:5000}, async () => {
+test('原生记忆入口向独立服务提交 explicit、note 及手动扫描，无本地维护者', {timeout:5000}, async () => {
   await runNativeEntry('workspace-write', [], '', 0, true);
 });
 test('自然委托保留原话和附件；末轮晚到纠正定向通知并只重做验收', {timeout:5000}, async()=>{

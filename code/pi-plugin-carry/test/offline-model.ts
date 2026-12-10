@@ -163,7 +163,7 @@ function reply(context: Context) {
     if (!evidence.includes('已收到检视结果')) return tool('carry_memory_finish', {status: 'completed', report: '站会时间已核对。'});
     return say('维护已检视');
   }
-  if (prompt.startsWith('记一下：')) {
+  if (prompt.startsWith('记一下：')||prompt==='已核实测试经验。') {
     assertTool(context, 'tool_search', true);
     const receipt = currentResults.findLast(message => message.toolName === 'carry_remember');
     if (receipt?.role === 'toolResult' && !receipt.isError) {
@@ -174,7 +174,7 @@ function reply(context: Context) {
       if (evidence.includes('No matching tools found.')) throw new Error('tool_search 未找到 carry_remember');
       return tool('tool_search', {query: 'carry_remember', limit: 1});
     }
-    return tool('carry_remember', {rawInput: prompt});
+    return tool('carry_remember', {rawInput: prompt,...(prompt==='已核实测试经验。'?{note:'测试确认的长期经验'}:{})});
   }
   if (prompt === '站会几点？') {
     if (!systemPrompt(context).includes('站会时间为九点。')) throw new Error('新会话未收到项目记忆');

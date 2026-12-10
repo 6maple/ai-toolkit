@@ -387,7 +387,7 @@ export function createDshHost(ctx: Context, { store, createUserMessage, journal,
     const taskGuides=[
       taskBoundary,
       ...(canAsk?['- 需用户提供无法自行查明的信息、作出重要取舍或授权时，用 carry_ask_user 提交、carry_tasks 回查进展与答复。']:[]),
-      ...(memoryActions?['- 按运行时上下文中的 Carry 长期记忆入口条件逐层读取适用要求；用户明确要求保存或修订长期记忆时，用 carry_remember 提交对应原始消息（新要求立即生效，不直接修改长期记忆文件）。']:[]),
+      ...(memoryActions?['- 按运行时上下文中的 Carry 长期记忆入口条件逐层读取适用要求；用户明确要求保存、修订或遗忘长期记忆时，用 carry_remember 提交对应原始消息；工作中确认未来会话有重要价值的认识时提交 note，说明依据和适用条件（新要求立即生效，不直接修改长期记忆文件）。']:[]),
     ];
     childCtx.systemPrompt.section({name:'carry-task-boundary',order:81,interpolate:false,text:'## Carry 工作边界\n\n'+taskGuides.join('\n')});
   }

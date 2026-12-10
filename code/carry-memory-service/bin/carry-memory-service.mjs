@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { resolveBrainRoot } from '../../carry-memory-cli/src/scope.mjs';
 import { loadConfig } from '../src/config.mjs';
-import { createDshRunner } from '../src/acp.mjs';
+import { createDshRunner, createDshSelector } from '../src/acp.mjs';
+import { createScheduledCycle } from '../src/scheduled-cycle.mjs';
 import { openService } from '../src/service.mjs';
 
 const options = parseArgs({ options: {
@@ -20,10 +21,12 @@ if (options.values.help) {
   for (const sig of ['SIGINT','SIGTERM']) process.once(sig, () => controller.abort(new Error(sig)));
   const log = text => console.log(new Date().toISOString() + ' ' + text);
   const service = await openService(root, { run: createDshRunner(config, { log }), log, signal: controller.signal });
+  const scheduled = createScheduledCycle(root, { service, settings: config.automatic,
+    select: createDshSelector(config, {log}), signal: controller.signal, log });
   try {
     let retry = options.values.retry;
     do {
-      const counts = await service.cycle({ retry });
+      const counts = await scheduled.tick({ retry });
       retry = undefined;
       if (options.values.once) { log(JSON.stringify(counts)); if (counts.failed) process.exitCode = 1; break; }
       await sleep(1500, undefined, { signal: controller.signal });

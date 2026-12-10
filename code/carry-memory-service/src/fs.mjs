@@ -1,6 +1,7 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { mkdir, open, rename, rm, readFile, lstat } from 'node:fs/promises';
 import { dirname, resolve, relative, isAbsolute, sep } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 export const digest = value => createHash('sha256').update(value).digest('hex');
 export function inside(root, path) {
@@ -35,7 +36,15 @@ export async function atomicText(path, text) {
     file = await open(temporary, 'wx', 0o600);
     try { await file.writeFile(text, 'utf8'); await file.sync(); }
     finally { await file.close(); }
-    await rename(temporary, path);
+    for(let attempt=0;;attempt++){
+      try{await rename(temporary,path);break;}
+      catch(error){
+        if(process.platform!=='win32'||!['EPERM','EACCES','EBUSY'].includes(error.code)||attempt>=5)throw error;
+        // A concurrent receipt reader can briefly hold the destination on Windows.
+        // Keep the same synced temporary file; never delete the committed destination.
+        await delay(20*2**attempt);
+      }
+    }
   } catch (error) {
     if (file) await rm(temporary, { force: true }).catch(() => {});
     throw error;

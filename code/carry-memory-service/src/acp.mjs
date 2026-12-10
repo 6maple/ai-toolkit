@@ -1,11 +1,13 @@
 import { client, ndJsonStream } from '@agentclientprotocol/sdk';
 import { Readable, Writable } from 'node:stream';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { prepareScreeningMaterials } from './screening-materials.mjs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { runMemoryRounds } from '../../dsh-plugin-carry/src/memory-rounds.mts';
-import { atomicJson, optionalJson, optionalText, digest } from './fs.mjs';
+import { atomicText, atomicJson, optionalJson, optionalText, digest } from './fs.mjs';
 import { spawnDsh } from './launcher.mjs';
 
 function bounded(promise, ms, label, signal) {
@@ -54,19 +56,27 @@ async function terminate(child, exit, exited) {
 }
 
 export function createDshRunner(config, { log = () => {}, fixturePatch = [] } = {}) {
-  return async function run({ scope, directory, folder, materialsPath, record, signal }) {
+  return async function run({ scope, directory, folder, materialsPath, record, signal, screeningPrompt, history = [] }) {
     const home = join(directory, 'dsh-home');
     const cwd = record.workspace ?? join(directory, 'empty-workspace');
     await mkdir(home, { recursive: true });
     if (!record.workspace) await mkdir(cwd, { recursive: true });
     const control = join(directory, 'control.json'), receipt = join(directory, 'receipt.json');
     const diagnostics = join(directory, 'diagnostics.jsonl');
+    const sourceSpecs = config.automatic?.sources ?? [];
+    const evidence = screeningPrompt ? [] : history.filter(({position})=>
+      sourceSpecs.some(s=>s.host===position.host && s.instanceId===position.instanceId));
+    const historyPath = join(folder,'history.json');
+    if (evidence.length) await atomicText(historyPath,JSON.stringify(evidence.map(({sessionId,position})=>({
+      sessionId,host:position.host,mtimeMs:position.mtimeMs,beforeByte:position.byte,mode:'replay'
+    })),null,2));
     const runId = randomUUID();
     const plugin = join(directory, 'maintenance.mjs'), patch = join(directory, 'patch.json');
-    const parameters = { runId, requestId: record.id, scope, folder, cwd, control, receipt, diagnostics, permission: config.permission };
+    const parameters = { runId, requestId: record.id, scope, folder, cwd, control, receipt, diagnostics, permission: config.permission, screening: !!screeningPrompt, evidence, sourceSpecs };
     await writeFile(plugin, 'import { applyMaintenance, inject } from ' + JSON.stringify(new URL('./dsh-plugin.mjs', import.meta.url).href) +
       ';\nexport { inject };\nexport function apply(ctx) { return applyMaintenance(ctx, ' + JSON.stringify(parameters) + '); }\n', 'utf8');
     const patches = [...config.patches, ...fixturePatch];
+    if(record.native?.images?.length)patches.push({id:'acp',config:{provider:config.provider,model:config.model}});
     if (config.permission === 'auto') patches.push({ insert: [{ id: 'auto-review', name: '@deepseek-ai/dsh-experimental-auto-review' }] });
     patches.push({ insert: [{ id: 'carry-memory-execution', name: plugin }] });
     await atomicJson(patch, patches);
@@ -116,6 +126,7 @@ export function createDshRunner(config, { log = () => {}, fixturePatch = [] } = 
         const request = (method, params, ms = 15000) => bounded(cx.request(method, params), ms, method, signal);
         const init = await request('initialize', { protocolVersion: 1, clientCapabilities: {} });
         if (init.protocolVersion !== 1 || init.agentCapabilities?.sessionCapabilities?.close === undefined) throw new Error('Required ACP v1 session capabilities unavailable');
+        if(record.native?.images?.length && !init.agentCapabilities?.promptCapabilities?.image)throw Error('DSH ACP does not support the original image input');
         const session = await request('session/new', { cwd, mcpServers: [] });
         currentSession = session.sessionId;
         const modelOption = session.configOptions?.find(o => o.id === 'model' || o.category === 'model');
@@ -126,19 +137,28 @@ export function createDshRunner(config, { log = () => {}, fixturePatch = [] } = 
         const ready = await waitReceipt(receipt, r => r.runId === runId && r.phase === 0, 10000, signal);
         if (ready.error || ready.sessionId !== currentSession || ready.permission !== config.permission) throw new Error(ready.error ?? 'Native maintenance plugin not ready');
         log('DSH model selected: ' + config.provider + '/' + config.model + ', permission=' + config.permission);
-        const evidenceGuidance = '本批提交的全部可用交流正文在上述材料文件内；没有另行提供原宿主会话事件。不要猜测其文件路径。若现有材料不足，说明影响。';
+        const materialGuide='材料若以 Carry readable material v1 开头，= 表示原始行开始，+ 表示紧接上段的原始内容（不增加字符）；按行号继续读取，拼接时不要将分段标识或换行视为原话。';
+        const evidenceGuidance = materialGuide+'\n'+(record.native ? 'Original host evidence includes the actual user message and related exchange. For an assistant note, distinguish its claims from user statements and verified facts. Read original evidence as needed; temporary paths are not durable sources.' : record.kind === 'automatic'
+          ? '本批原始交流保留来源及范围。材料入口可能是多会话清单（multi_transcript_reflection_payload）；若是清单，读取 transcripts 中每个 payload_path，综合全部交流，按原始时间和事情的发展关系理解。扫描从近期向过去进行，后处理的旧交流可能早于已有记忆的依据。结合原始时间、用户实际确认及适用条件，保留仍有效的较新决定；时间或原始历史不足以判断时，保留不确定性。记录中的 ref 是原宿主证据引用；临时材料文件路径不是长期来源。Codex user-event 与 user-role-candidate 可能是同一输入的两种表现，rollback 标记撤回的上下文轮次，compaction 是摘要或替换历史；按实际顺序和身份理解，不把重复或撤回内容自动视作新决定。Claude 的 metadata、tool-result envelope、sidechain、sessionMatch:false 需要核对真实来源。DSH 已复制的继承事件及维护回执不作为新材料，delegated-user-envelope 是委派输入；packed row 若标明 own segment 则只展示自身部分，ref 仍指原始物理记录。若需要的附件仅有引用或编码文本，未取得内容时保留缺口。若材料不足，说明影响。' + (evidence.length ? '\n已处理的本项目历史入口：'+historyPath+'。需要理解前文、矛盾或相同事项时，读取索引并使用 carry_memory_read。历史范围是 replay，综合用于去重、解决矛盾和跨会话规律，按实际来源与时间判断。' : '')
+          : '本批提交的全部可用交流正文在上述材料文件内；没有另行提供原宿主会话事件。不要猜测其文件路径。若现有材料不足，说明影响。');
         async function sendTurn(step, text, attempt, timeoutMs) {
           phase = step; lastUpdate = 'none'; chunks = [];
           const nonce = randomUUID();
           await atomicJson(control, { runId, requestId: record.id, sessionId: currentSession, phase, attempt, nonce, textHash: digest(text) });
-          log('M' + phase + (attempt ? ' completion continuation started' : ' started'));
-          const stop = await request('session/prompt', { sessionId: currentSession, prompt: [{ type: 'text', text }] }, timeoutMs);
+          log((screeningPrompt ? 'Screening' : 'M' + phase) + (attempt ? ' completion continuation started' : ' started'));
+          const stop = await request('session/prompt', { sessionId: currentSession, prompt: [{ type: 'text', text },...(step===1?(record.native?.images??[]):[])] }, timeoutMs);
           if (stop.stopReason !== 'end_turn') throw new Error('M' + phase + ' stopped: ' + stop.stopReason);
           const r = await waitReceipt(receipt, item => item.runId === runId && item.phase === phase && item.nonce === nonce, 10000, signal);
           if (r.error) throw new Error(r.error);
           if (r.attempt !== attempt || r.sessionId !== currentSession || r.requestId !== record.id || r.reason?.kind !== 'completed' ||
             !Array.isArray(r.events) || !r.events.some(e => e.type === 'turn/end' && e.data.turn === r.turn)) throw new Error('Unverified native M' + phase + ' receipt');
           return { text: chunks.join(''), events: r.events, submission: r.submission, missingSubmission: r.missingSubmission };
+        }
+        if (screeningPrompt) {
+          const result = await sendTurn(1, screeningPrompt, 0, config.timeoutMs);
+          const selection = JSON.parse(result.text);
+          await request('session/close', { sessionId: currentSession });
+          return selection;
         }
         const outcome = await runMemoryRounds({ scope, folder, materialsPath, evidenceGuidance, async send(step, text) {
           if (step === 3) {
@@ -173,11 +193,28 @@ export function createDshRunner(config, { log = () => {}, fixturePatch = [] } = 
       await drainDiagnostics();
       if (pendingCalls.size) log('DSH pending model calls: ' + JSON.stringify([...pendingCalls.values()]));
       // Do not include arbitrary provider response bodies or credentials in receipts.
-      throw new Error('DSH ACP M' + phase + ' (last update: ' + lastUpdate + '): ' + String(error?.message ?? error).replace(/(?:sk-|Bearer )[A-Za-z0-9_.-]+/g, '[redacted]').slice(0, 500));
+      throw new Error('DSH ACP ' + (screeningPrompt ? 'screening' : 'M' + phase) + ' (last update: ' + lastUpdate + '): ' + String(error?.message ?? error).replace(/(?:sk-|Bearer )[A-Za-z0-9_.-]+/g, '[redacted]').slice(0, 500));
     } finally {
       clearInterval(diagnosticTimer);
       await terminate(child, exit, () => ended);
       await drainDiagnostics();
+    }
+  };
+}
+
+// Use the same DSH ACP lifecycle and native completion receipt for a read-only
+// selection turn. The scanner owns candidate IDs and settlement.
+export function createDshSelector(config, options = {}) {
+  const run = createDshRunner(config, options);
+  return async function select(candidates, { signal } = {}) {
+    const directory = await mkdtemp(join(tmpdir(), 'carry-screening-'));
+    try {
+      const folder = join(directory, 'work');
+      await mkdir(folder, { mode: 0o700 });
+      const screeningPrompt = await prepareScreeningMaterials(folder, candidates);
+      return await run({ directory, folder, record: { id: randomUUID() }, signal, screeningPrompt });
+    } finally {
+      await rm(directory, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
     }
   };
 }

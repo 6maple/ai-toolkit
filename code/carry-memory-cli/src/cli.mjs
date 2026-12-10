@@ -3,19 +3,21 @@ import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { normalizeWorkspacePath, resolveMemoryScope } from './scope.mjs';
-import { publishSubmission } from './inbox.mjs';
+import { publishSubmission, submitScan } from './inbox.mjs';
 
 export const CLI_VERSION = '0.1.0';
 
 const HELP_TEXT = `Usage:
   carry-memory explicit [text] [options]
   carry-memory note [text] [options]
+  carry-memory scan [--brain-root DIR]
   carry-memory paths [options]
   carry-memory status <submission-id> [options]
 
 Subcommands:
   explicit    Submit an explicit user request to remember, update, or forget
   note        Submit an assistant-discovered durable observation or clue
+  scan        Request one scan of authorized history sources
   paths       Print resolved Carry memory paths for the current workspace
   status      Read the last recorded state of a submitted request
 
@@ -146,7 +148,7 @@ export async function runCli(argv, io = {}) {
 
   const [command, ...rest] = positionals;
 
-  if (command !== 'explicit' && command !== 'note' && command !== 'paths' && command !== 'status') {
+  if (command !== 'explicit' && command !== 'note' && command !== 'paths' && command !== 'status' && command !== 'scan') {
     stderr.write(`Error: Unknown subcommand "${command}".\n`);
     stderr.write('Run "carry-memory --help" for usage.\n');
     return 2;
@@ -156,7 +158,7 @@ export async function runCli(argv, io = {}) {
     stderr.write('Error: --no-project and --workspace are mutually exclusive.\n');
     return 2;
   }
-  const workspaceInput = command === 'status' || values['no-project'] ? null : values.workspace ? resolve(cwd, values.workspace) : cwd;
+  const workspaceInput = command === 'status' || command === 'scan' || values['no-project'] ? null : values.workspace ? resolve(cwd, values.workspace) : cwd;
   const scope = await resolveMemoryScope(workspaceInput, {
     brainRoot: values['brain-root'],
     env,
@@ -167,9 +169,14 @@ export async function runCli(argv, io = {}) {
     return 2;
   }
 
+  if (command === 'scan') {
+    if(rest.length||values.stdin||values.file||values.log||values.workspace!==undefined||values['no-project']||values.host!==undefined||values.json){stderr.write('Error: scan accepts only --brain-root.\n');return 2;}
+    try{const id=await submitScan(scope.root);stdout.write('queued scan submission '+id+' (not yet maintained)\n');return 0;}
+    catch(error){stderr.write('Error: '+error.message+'\n');return 1;}
+  }
   if (command === 'status') {
     const id = rest[0];
-    if (rest.length !== 1 || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id) ||
+    if (rest.length !== 1 || !/^[0-9a-f]{8}-[0-9a-f]{4}-[45][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id) ||
         values.stdin || values.file || values.log || values.workspace !== undefined || values['no-project']) {
       stderr.write('Error: status requires one submission ID.\n');
       return 2;

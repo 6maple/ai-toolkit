@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
@@ -8,7 +7,9 @@ import {
 } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import { resolveMemoryScope } from '../dsh-plugin-carry/src/memory-store.mts';
-import { openMaintenance, type Material, type MemoryView } from './memory.ts';
+import type { Material } from './memory.ts';
+import { submitPiNativeMemory } from './native-submission.ts';
+import { createReceiptReader } from '../carry-memory-cli/src/receipts.mjs';
 import { isFinalSuccessfulToolCall } from './finish-policy.ts';
 import { memoryPrompt, runCognition, type Image, type Source } from './workflow.ts';
 
@@ -114,48 +115,22 @@ function inheritedTools(pi: ExtensionAPI, parent: ExtensionToolContext) {
     }));
 }
 
-function rememberTool(submit: (raw: string, ctx: ExtensionContext) => Promise<string>) {
+function rememberTool(submit: (raw: string, ctx: ExtensionContext, note?:string) => Promise<string>) {
   return defineTool({
     name: 'carry_remember', label: '提交长期记忆',
-    description: '用户明确要求长期保存或修订记忆时，提交整条原始用户消息，由独立维护会话处理。回执区分受理与实际保存。',
+    description: '提交长期记忆：明确要求保存、修订或遗忘时提交整条用户原话；主动确认长期有效认识时同时填写 note（对象、依据、结论与适用条件）。回执区分受理与实际保存。',
     exposure: 'deferred',
-    parameters: Type.Object({rawInput: Type.String({description: '整条用户原话，保留原文。'})}),
-    async execute(_id, args, _signal, _update, ctx) { return receipt(await submit(args.rawInput, ctx)); },
+    parameters: Type.Object({rawInput: Type.String({description: '整条用户原话，保留原文。'}),note:Type.Optional(Type.String({minLength:1}))}),
+    async execute(_id, args, _signal, _update, ctx) { return receipt(await submit(args.rawInput, ctx,args.note)); },
   });
 }
 
-function maintenanceTools(view: MemoryView) {
-  const path = Type.String({description: '全局或项目记忆中的具体 Markdown 文件。'});
-  return [
-    defineTool({
-      name: 'carry_memory_read', label: '读取记忆', description: '读取指定记忆的全文，包括本批暂存的修订。',
-      exposure: 'deferred',
-      parameters: Type.Object({path}),
-      async execute(_id, args) { return receipt(view.read(args.path) ?? '该文件尚不存在。'); },
-    }),
-    defineTool({
-      name: 'carry_memory_write', label: '修订记忆', description: '暂存一份记忆文件的修订后全文，交给本批检视。',
-      exposure: 'deferred',
-      parameters: Type.Object({path, text: Type.String()}),
-      async execute(_id, args) { view.write(args.path, args.text); return receipt('已暂存修订。'); },
-    }),
-    defineTool({
-      name: 'carry_memory_finish', label: '提交记忆维护结果', description: '提交本批维护的实际检视结果及理由。',
-      exposure: 'deferred',
-      // Pi runs the whole batch in source order when any included tool is sequential.
-      // The finish guard can then reject every tool call that follows this one.
-      executionMode: 'sequential',
-      parameters: Type.Object({status: Type.Union([Type.Literal('completed'), Type.Literal('incomplete')]), report: Type.String()}),
-      async execute(_id, args) { view.finish(args.status, args.report); return receipt('已收到检视结果。'); },
-    }),
-  ];
-}
-
 export default function carry(pi: ExtensionAPI) {
-  const root = resolve(process.env.CARRY_PI_MEMORY_ROOT || join(homedir(), '.carry-pi-candidate'));
+  const root = resolve(process.env.CARRY_PI_MEMORY_ROOT || process.env.CARRY_BRAIN_ROOT || join(homedir(), '.carry-brain'));
+  const readReceipts=createReceiptReader(root,'pi');
+  let receiptTimer:ReturnType<typeof setInterval>|undefined,receiptPoll:Promise<void>|undefined;
   const lifetime = new AbortController();
   let active: ExtensionContext | undefined;
-  let memory: ReturnType<typeof openMaintenance> | undefined;
   let rememberDiscoveryAvailable = false;
   let work: Promise<string> | undefined;
   let current: CognitionRun | undefined;
@@ -299,41 +274,39 @@ export default function carry(pi: ExtensionAPI) {
     };
   }
 
-  function maintenance() {
-    return memory ??= openMaintenance(root, {
-      async open(systemPrompt, view, cwd) {
-        if (!active) throw new Error('Pi 会话尚未就绪');
-        const child = await openChild(active, cwd, systemPrompt, maintenanceTools(view), {
-          finishToolName: 'carry_memory_finish',
-        });
-        return {
-          ...child,
-          send(text, images, stage) {
-            const activeTools = stage === 1
-              ? ['carry_memory_read']
-              : stage === 2
-                ? ['carry_memory_read', 'carry_memory_write']
-                : ['carry_memory_read', 'carry_memory_write', 'carry_memory_finish'];
-            return child.send(text, images, {activeTools, requireText: stage !== 3});
-          },
-        };
-      },
-      publish(target, text, failed) { publish(target, text, failed ? 'carry-memory-error' : 'carry-memory-result'); },
-    });
+  function pollExternalReceipts(){
+    if(!active||!active.isIdle()||lifetime.signal.aborted)return Promise.resolve();
+    if(receiptPoll)return receiptPoll;
+    const ctx=active,target=owner(ctx);
+    receiptPoll=(async()=>{
+      const rows=await readReceipts();
+      if(active!==ctx||owner(ctx)!==target||!ctx.isIdle()||lifetime.signal.aborted)return;
+      const seen=new Set(ctx.sessionManager.getEntries().flatMap(entry=>{
+        if(entry.type!=='custom_message'||!['carry-memory-result','carry-memory-error'].includes(entry.customType))return [];
+        const data=entry.details as {receiptId?:string;receiptUpdatedAt?:string}|undefined;
+        return data?.receiptId&&data.receiptUpdatedAt?[data.receiptId+':'+data.receiptUpdatedAt]:[];
+      }));
+      for(const r of rows){
+        if(r.owner!==target||seen.has(r.id+':'+r.updatedAt))continue;
+        if(active!==ctx||owner(ctx)!==target||!ctx.isIdle()||lifetime.signal.aborted)return;
+        const failed=r.state!=='completed';
+        pi.sendMessage({customType:failed?'carry-memory-error':'carry-memory-result',display:true,
+          content:(failed?'记忆维护未完成：':'长期记忆维护已完成：')+(r.report??r.state),
+          details:{receiptId:r.id,receiptUpdatedAt:r.updatedAt}},{triggerTurn:false});
+      }
+    })().catch(error=>{if(active===ctx)ctx.ui.notify(String(error),'warning')}).finally(()=>{receiptPoll=undefined});
+    return receiptPoll;
   }
 
-  function wakeMemory() {
-    void memory?.kick().catch(error => active?.ui.notify(String(error), 'error'));
-  }
-
-  async function remember(material: Material | undefined, raw: string) {
+  async function remember(material: Material | undefined, raw: string,note?:string) {
     if (!material?.source.text.trim() || material.source.text !== raw) {
       throw new Error('与本轮实际用户原话不一致，请原样提交整条用户消息');
     }
-    const request = await maintenance().submit(material);
+    if(note!==undefined&&!note.trim())throw Error('主动记忆认识为空');
+    const request=await submitPiNativeMemory(root,material,raw,note);
     if (request.state === 'completed') return request.report ?? '该请求已完成。';
-    if (request.state === 'failed') return `此前维护未完成（${request.id}）。${request.report ?? ''}`;
-    wakeMemory();
+    if (request.state === 'failed'||request.state==='rejected') return `此前维护未完成（${request.id}）。${request.report ?? ''}`;
+    void pollExternalReceipts();
     return `已受理长期记忆请求（${request.id}），保存结果随后单独回执。`;
   }
 
@@ -362,7 +335,7 @@ export default function carry(pi: ExtensionAPI) {
       },
     });
     const scope = await resolveMemoryScope(source.cwd, root);
-    const tools = [...inheritedTools(pi, ctx), ask, rememberTool(raw => remember(material, raw))];
+    const tools = [...inheritedTools(pi, ctx), ask, rememberTool((raw,_ctx,note) => remember(material, raw,note))];
     const child = await openChild(ctx, source.cwd, await memoryPrompt(scope), tools, {
       toolSearch: true,
       cognitionSession: sessionManager,
@@ -437,15 +410,14 @@ export default function carry(pi: ExtensionAPI) {
     if (!rememberDiscoveryAvailable) {
       ctx.ui.notify('Pi 的 tool_search 当前不可用，Carry 无法按需提供长期记忆保存工具。', 'warning');
     }
-    if (ctx.model && existsSync(join(root, 'maintenance.sqlite'))) {
-      try { maintenance(); wakeMemory(); }
-      catch (error) { ctx.ui.notify(`记忆服务暂不可用（${String(error)}）`, 'warning'); }
-    }
+    if(!receiptTimer)receiptTimer=setInterval(()=>{void pollExternalReceipts()},3000).unref();
+    void pollExternalReceipts();
   });
   pi.on('session_shutdown', async () => {
     lifetime.abort();
     await work?.catch(() => {});
-    await memory?.stop();
+    if(receiptTimer)clearInterval(receiptTimer);
+    await receiptPoll;
   });
 
   pi.on('input', (event, ctx) => {
@@ -471,6 +443,7 @@ export default function carry(pi: ExtensionAPI) {
       entry.message.timestamp === timestamp && messageText(entry.message.content) === raw);
     const previous = userEntry < 0 ? branch : branch.slice(0, userEntry);
     material.preceding = precedingExchange(previous);
+    material.evidence=previous.flatMap((entry,seq)=>entry.type==='message'&&['user','assistant','toolResult'].includes(entry.message.role)?[{seq,text:JSON.stringify(entry,null,2)}]:[]);
     observed.set(target, material);
     pi.appendEntry(sourceEntry, {...material.source, native: true});
     if (current?.material.source.owner === target && !current.started) {
@@ -503,5 +476,5 @@ export default function carry(pi: ExtensionAPI) {
       pi.setActiveTools(pi.getActiveTools().filter(name => name !== 'carry_remember'));
     }
   });
-  pi.registerTool(rememberTool((raw, ctx) => remember(observed.get(owner(ctx)), raw)));
+  pi.registerTool(rememberTool((raw, ctx,note) => remember(observed.get(owner(ctx)), raw,note)));
 }

@@ -7,7 +7,7 @@ import { snapshotMemory } from '../dsh-plugin-carry/src/memory-rounds.mts';
 import { prepareMemoryDirectories, resolveMemoryScope, type MemoryScope } from '../dsh-plugin-carry/src/memory-store.mts';
 import type { Source } from './workflow.ts';
 
-export type Material = { source: Source; preceding: string; answers?: {question: string; answer: string}[] };
+export type Material = { source: Source; preceding: string; answers?: {question: string; answer: string}[]; evidence?: {seq:number;text:string}[] };
 export type MemoryView = {
   read(path: string): string | undefined;
   write(path: string, text: string): void;

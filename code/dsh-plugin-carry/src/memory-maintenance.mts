@@ -13,7 +13,7 @@ declare module '@deepseek-ai/dsh-session' {
   interface PluginRecordMap {
     'plugin:carry/memory-run': { owner: string };
     'plugin:carry/memory-maintained': { commandId: string; maintenanceSession: string; report: string };
-    'plugin:carry/memory-batch': { positions: Positions; maintenanceSession: string; report: string; remaining: boolean; finishedAt: number };
+    'plugin:carry/memory-batch': { positions: Positions; maintenanceSession: string; report: string; remaining: boolean; finishedAt: number; requestId?:string; receiptUpdatedAt?:string };
   }
 }
 
@@ -180,8 +180,8 @@ declare module '@deepseek-ai/cordis' {
   interface Context { carryMemory: CarryMemoryService }
 }
 export class CarryMemoryService extends Service {
-  readonly runtime:ReturnType<typeof createGlobalMemoryMaintenance>;
-  constructor(ctx:Context,runtime:ReturnType<typeof createGlobalMemoryMaintenance>){
+  readonly runtime:ReturnType<typeof createGlobalMemoryMaintenance>|ReturnType<typeof import('./memory-external.mts').createExternalMemoryRuntime>;
+  constructor(ctx:Context,runtime:CarryMemoryService['runtime']){
     super(ctx,'carryMemory');
     this.runtime=runtime;
   }

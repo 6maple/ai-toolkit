@@ -6,12 +6,13 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runCli } from '../../carry-memory-cli/src/cli.mjs';
 import { openService } from '../src/service.mjs';
+import { submitPiNativeMemory } from '../../pi-plugin-carry/native-submission.ts';
 import { createDshRunner } from '../src/acp.mjs';
 
 // Explicitly opt into the local DSH installation; all model calls use a fixed
 // adapter including the official Auto review classifier. No remote requests.
 const command = process.env.CARRY_TEST_DSH_COMMAND;
-for (const scenario of ['normal', 'recover', 'missing-twice', 'incomplete']) test('real DSH ACP + Auto review: '+scenario, {skip: !command, timeout: 60000}, async t => {
+for (const scenario of ['normal', 'recover', 'missing-twice', 'incomplete', 'native-image', 'native-image-unsupported']) test('real DSH ACP + Auto review: '+scenario, {skip: !command, timeout: 60000}, async t => {
   const root = await mkdtemp(join(tmpdir(), 'carry-service-acp-'));
   t.after(() => rm(root, {recursive:true,force:true,maxRetries:4,retryDelay:100}));
   const memory = join(root,'memory'), workspace = join(root,'workspace'), fixture = join(root,'fixture.mjs'), log = join(root,'adapter.jsonl');
@@ -21,7 +22,8 @@ for (const scenario of ['normal', 'recover', 'missing-twice', 'incomplete']) tes
 import {appendFileSync} from 'node:fs';import {join,dirname} from 'node:path';
 const log=${JSON.stringify(log)};const scenario=${JSON.stringify(scenario)};let n=0;
 class Fixture extends LlmAdapter {
-async listModels(provider){return [{provider,id:'fixed',name:'Local fixed fixture'}]}
+async listModels(provider){return [{provider,id:'fixed',name:'Local fixed fixture',inputModalities:scenario==='native-image'?['text','image']:['text']}]}
+async resolveModel(provider,id){return {provider,id,name:id,inputModalities:scenario==='native-image'?['text','image']:['text']}}
 async *stream(o){
 let block;
 const review=o.purpose==='auto-review';
@@ -34,11 +36,13 @@ else{
  const result=JSON.stringify(o.messages);
  if(n===2&&!result.includes('materials.txt'))throw Error('native glob result missing');
  if(n===3&&!result.includes('synthetic fixture'))throw Error('native material read missing');
+ if(scenario==='native-image'&&n===1&&!result.includes('attachmentId'))throw Error('native image did not reach actual model adapter');
+ if(scenario==='native-image'&&n===3&&!result.includes('prior Pi exchange'))throw Error('native preceding exchange missing');
  if(n===6&&(!result.includes('review-materials.txt')||!result.includes('USER.md')))throw Error('review manifest missing');
  if(n===1)block={type:'tool-call',id:'fixture-glob',name:'glob',arguments:JSON.stringify({path:join(dirname(process.env.DSH_HOME),'work'),pattern:'*.txt'})};
  else if(n===2)block={type:'tool-call',id:'fixture-read',name:'read',arguments:JSON.stringify({file_path:join(dirname(process.env.DSH_HOME),'work','materials.txt')})};
  else if(n===4)block={type:'tool-call',id:'fixture-write',name:'write',arguments:JSON.stringify({file_path:join(dirname(process.env.DSH_HOME),'stage','global','USER.md'),content:'fixture maintained'})};
- else if((n===6&&['normal','incomplete'].includes(scenario))||(n===7&&scenario==='recover'))block={type:'tool-call',id:'fixture-finish',name:'carry_memory_finish',arguments:JSON.stringify({status:scenario==='incomplete'?'incomplete':'completed',report:'fixture checked'})};
+ else if((n===6&&['normal','incomplete','native-image'].includes(scenario))||(n===7&&scenario==='recover'))block={type:'tool-call',id:'fixture-finish',name:'carry_memory_finish',arguments:JSON.stringify({status:scenario==='incomplete'?'incomplete':'completed',report:'fixture checked'})};
  else block={type:'text',text:'fixture round body '+n};
 }
 appendFileSync(log,JSON.stringify({review,n,type:block.type})+'\\n');
@@ -50,15 +54,23 @@ yield {type:'block-end',index:0,block};yield {type:'usage',usage:{inputTokens:1,
 export const inject=['llm'];export function apply(ctx){ctx.llm.registerAdapter(['carry-fixture'],new Fixture());}
 `);
   let out='';
-  assert.equal(await runCli(['explicit','synthetic fixture','--no-project','--brain-root',memory],{cwd:workspace,stdout:{write:v=>out+=v}}),0);
+  if(scenario.startsWith('native-image')){
+    await submitPiNativeMemory(memory,{source:{owner:'pi-test',id:'image-request',cwd:workspace,text:'synthetic fixture',images:[{type:'image',mimeType:'image/png',data:'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAALUlEQVR4nGNUTtnCQEvARFPTRy0YtWDUglELRi0YtWDUglELRi0YtWDUAioCAHlpAXvMkoo7AAAAAElFTkSuQmCC'}]},preceding:'prior Pi exchange'},'synthetic fixture');
+  }else assert.equal(await runCli(['explicit','synthetic fixture','--no-project','--brain-root',memory],{cwd:workspace,stdout:{write:v=>out+=v}}),0);
   const diagnosticLines=[];
   const run=createDshRunner({command,provider:'carry-fixture',model:'fixed',permission:'auto',timeoutMs:15000,patches:[],env:process.env},{fixturePatch:[{insert:[{id:'carry-test-fixture',name:fixture}]}],log:line=>diagnosticLines.push(line)});
   const service=await openService(memory,{run,log:console.log});
-  const succeeded=['normal','recover'].includes(scenario), continued=['recover','missing-twice'].includes(scenario);
+  const succeeded=['normal','recover','native-image'].includes(scenario), continued=['recover','missing-twice'].includes(scenario);
   try { const counts=await service.cycle(); assert.equal(counts.completed,succeeded?1:0,JSON.stringify(counts)); assert.equal(counts.failed,succeeded?0:1); }
   finally { service.close(); }
   if(succeeded)assert.equal(await readFile(join(memory,'global','USER.md'),'utf8'),'fixture maintained');
   else await assert.rejects(readFile(join(memory,'global','USER.md'),'utf8'),/ENOENT/);
+  if(scenario==='native-image-unsupported'){
+    await assert.rejects(readFile(log,'utf8'),/ENOENT/);
+    const receipts=await (await import('node:fs/promises')).readdir(join(memory,'receipts'));
+    const receipt=JSON.parse(await readFile(join(memory,'receipts',receipts[0]),'utf8'));
+    assert.match(receipt.report,/does not support the original image input/);return;
+  }
   const rows=(await readFile(log,'utf8')).trim().split('\n').map(JSON.parse);
   assert.equal(rows.filter(r=>!r.review).length,continued?7:6);
   assert.equal(rows.filter(r=>r.review).length,scenario==='missing-twice'?3:4);

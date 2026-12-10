@@ -1,6 +1,6 @@
 # Carry memory service
 
-Independent serial maintenance worker for submissions from `carry-memory`.
+Independent serial maintenance worker for submissions from `carry-memory` and authorized daily transcript scans.
 DSH is started only for an actual maintenance batch, through its official ACP
 profile. The worker reuses Carry's existing memory prompts, three rounds,
 native finish tool and SQLite queue. It does not install a new DSH profile or
@@ -46,6 +46,8 @@ node bin/carry-memory-service.mjs
 # Submit using the sibling CLI:
 carry-memory explicit "..." --workspace /absolute/project/path
 carry-memory note "..." --no-project
+# Request one manual scan with its own capacity:
+carry-memory scan
 carry-memory status <submission-id> --json
 # Retry an admitted failed request when no other worker owns the root:
 node bin/carry-memory-service.mjs --once --retry <submission-id>
@@ -59,10 +61,47 @@ allows interrupted individual file replacements to be rolled forward before
 new work; a file group is not an atomic snapshot for external readers.
 Conflicting external changes stop publication rather than being overwritten.
 The same root must have a single queue owner. **Do not run this worker against
-a root still owned by a legacy DSH or Pi memory worker.** Their native-source
-integration and production ownership transition are separate work.
-The first version accepts external CLI submissions; it does not consume legacy
-native DSH session requests.
+a root still owned by a legacy DSH or Pi memory worker.** DSH and Pi Carry now submit their native explicit/note requests to this service, without opening its queue. The original user message, associated exchange, source identity and available images remain evidence; assistant notes are separate claims. Legacy queues must be checked before production takeover.
+
+### Manual and daily transcript maintenance
+
+A manual scan request uses the same authorized sources, selection, settled positions and publication workflow as a daily scan. Each scan aims for 20-30 MiB of decoded material when enough is available. A manual request has its own allocation and does not consume or postpone the daily automatic allocation. Set `memoryMaintenanceAutoScan.enabled: false` with configured sources to allow manual scans without scheduling automatic scans. Explicit/note submissions remain independent of scanning and do not mark the source conversation as scanned. Use `carry-memory status <submission-id>` to check a manual request. An unresolved range or source issue is reported as a failed attempt; frozen ranges remain available for subsequent scans. The command queues a request even while the service is stopped.
+
+Configure the existing service's Carry row, for example:
+
+```yaml
+memoryMaintenanceAutoScan:
+  time: '23:00'
+  since: '2026-11-01'
+  sources:
+    - host: codex
+      root: D:/authorized/codex
+    - host: claude-code
+      root: D:/authorized/claude/projects
+    - host: dsh
+      root: D:/authorized/dsh/sessions
+```
+
+These paths, time and start date are examples; use actual authorized absolute
+roots. Omitting this object (or setting it to false) leaves the existing CLI
+submission workflow enabled and disables transcript scanning. Each configured
+source is read-only. The existing polling service attempts the local day's scan
+at or after the configured time, prioritizes today then earlier days, and uses
+a decoded material budget of 20-30 MiB (when enough readable material exists).
+It prefers complete conversations and retains actual continuation positions.
+A cautious screening pass selects material for the existing M1-M3 maintenance;
+related conversations within a project may be reflected together, and authorized
+settled history can be consulted as evidence without consuming new daily capacity.
+Only verified skips and successfully completed maintenance settle ranges.
+Source changes or missing attribution are reconciled or reported; unresolved
+ranges are retained. The service uses the same existing SQLite queue and
+publication recovery, and starts DSH ACP only for actual AI work.
+
+Use an isolated root for verification. Before any production use, establish
+exclusive ownership of the selected memory root, back up the existing memory
+and queue, and check for unfinished native requests or existing native incremental
+positions. The independent service refuses these legacy states rather than
+guessing how to convert them. An older DSH or Pi Carry plugin may hold the queue lock even when automatic maintenance is disabled. Stop old writers before starting the service. The current DSH and Pi clients submit requests without opening the queue. Existing CLI explicit and note submissions continue through the service. If legacy completed requests exist, review deduplication before switching. Do not run a second writer or restore an older plugin against the active root.
 
 The ACP child receives the native DSH System Prompt with Carry's existing
 maintenance section, native Auto review, and the three existing stage

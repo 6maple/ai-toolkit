@@ -8,6 +8,24 @@ import subprocess
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
+
+
+@contextmanager
+def fixed_service(files, memory):
+    svc = subprocess.Popen([shutil.which("node") or "node", str(files / "service-fixture.mjs"), str(memory)],
+                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+    try:
+        assert svc.stdout.readline().strip() == "READY", "fixture service failed"
+        yield
+    finally:
+        svc.stdin.close()
+        try:
+            svc.wait(5)
+        except subprocess.TimeoutExpired:
+            svc.terminate()
+            svc.wait(5)
+        assert svc.returncode == 0, svc.stderr.read()
 
 
 def main():
@@ -31,7 +49,7 @@ def main():
         command = [shutil.which("pi") or "pi", "--mode", "rpc",
                    "-e", str(files / "offline-model.ts"), "-e", str(files.parent / "index.ts"),
                    "--provider", "carry-offline", "--model", "fixed"]
-        with (root / "stderr.txt").open("w+", encoding="utf-8") as stderr:
+        with fixed_service(files, memory), (root / "stderr.txt").open("w+", encoding="utf-8") as stderr:
             process = subprocess.Popen(command, cwd=workspace, env=env, stdin=subprocess.PIPE,
                                        stdout=subprocess.PIPE, stderr=stderr, encoding="utf-8", bufsize=1)
             incoming = queue.Queue()

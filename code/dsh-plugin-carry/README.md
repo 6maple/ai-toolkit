@@ -30,7 +30,7 @@ Carry 复用 DSH Agent、持久会话、原生专业子 Agent、工具和权限�
 
 全局维护服务串行处理定时增量、手动补跑和明确长期记忆请求。独立维护 Agent 分三轮形成认识、维护实际文件、检视并提交；失败范围保留，重试以真实来源及当前文件为依据。无新增材料时不调用模型。明确请求不等于已保存，须看实际完成结果。
 
-独立维护默认使用 DSH 当前默认原生预设和模型。可选 `memoryMaintenancePreset` 指定已有原生预设，`memoryMaintenanceProvider` 与 `memoryMaintenanceModel` 需成对指定才覆盖默认模型。默认 `memoryMaintenancePermissionPreset: auto`，实际原生权限预设须可用。维护须获得普通文件工具及适用原生能力。实际交流或委托使原助手成为维护来源；仅打开旧会话不登记，已经登记的来源按既有进度继续。 `memoryMaintenanceAutomatic` 默认 true，测试时可关闭，`memoryMaintenanceIntervalMs` 默认86400000，`memoryMaintenanceMaxChars` 默认150000。输入 `/carry-memory-status` 查看来源、队列、配置及近期结果，`/carry-memory` 手动补跑。
+独立维护由 carry-memory-service 执行，按其配置使用 DSH ACP、模型和权限预设。DSH 插件不再打开维护队列，不登记原助手会话。carry_remember 提交用户明确要求（explicit）或工作中确认的长期认识（note），保留真实来源与相关前文；/carry-memory 提交一次手动扫描，/carry-memory-status 查询近期回执。扫描来源和定时由独立服务配置，旧插件的 memoryMaintenanceAutomatic、memoryMaintenanceIntervalMs、memoryMaintenanceMaxChars 不再控制维护。启用服务前停止旧维护者并核对旧队列；服务停止时请求仍可持久排队。
 
 ## 诊断与桌面验收
 
