@@ -16,9 +16,9 @@
 
 ## 依据
 
-- [Base 初始背景与目的](../../../base/01-origin-and-goal.md)：做对、做准与自主、省事；高水平通用思考是能力目标。
-- [Base 长期设计思想](../../../base/02-design-philosophy.md)：具体方法应讲清楚，并考虑较弱模型能否稳定执行。
-- [Base 认识论与分析纪律](../../../base/03-epistemic-discipline.md)：角色或模型推断不能代替当前真实依据。
+- [Base 初始背景与目的](../../../../../../doc/base/01-origin-and-goal.md)：做对、做准与自主、省事；高水平通用思考是能力目标。
+- [Base 长期设计思想](../../../../../../doc/base/02-design-philosophy.md)：具体方法应讲清楚，并考虑较弱模型能否稳定执行。
+- [Base 认识论与分析纪律](../../../../../../doc/base/03-epistemic-discipline.md)：角色或模型推断不能代替当前真实依据。
 - [v7 通用认知研究](../../02-generalist-cognition-research.md)：角色按当前认知瓶颈选用，作为问题、依据、方法、责任和切换条件的组合。
 - [OpenAI 提示词指南](https://developers.openai.com/api/docs/guides/prompt-engineering)：编程任务宜明确角色、职责、工具使用与验证。
 - [EMNLP 2024 角色提示实验](https://aclanthology.org/2024.findings-emnlp.888/)：单独加入角色身份没有普遍提高事实问答准确率；该实验不能直接判定本草稿的任务行为效果。

@@ -1,19 +1,15 @@
 # Brain v7
 
-v7 是当前正在形成的 Brain 研究与设计版本。
+本文索引 Brain v7 的研究与设计记录。以下所述阶段、候选与验收状态属于 v7 文档形成时的语境；当前项目设计从项目级 Base、最新有效决定和真实实现出发。
 
-它建立在 [Base](../base/README.md) 的跨版本根锚点上，但 v7 中的研究解释、架构和 Prompt 都是 **当前阶段可修正的内容**，不能反向改写 Base 的初始目标和用户设计思想。
+它建立在 [项目 Base](../../../../doc/base/README.md) 的跨版本根锚点上，但 v7 中的研究解释、架构和 Prompt 都是 **当前阶段可修正的内容**，不能反向改写 Base 的初始目标和用户设计思想。
 
 ## 阅读顺序
 
-推荐：
+讨论 v7 设计时按需读取：
 
 ~~~text
-../base/01-origin-and-goal.md
-→ ../base/02-design-philosophy.md
-→ ../base/03-epistemic-discipline.md
-→ 01-llm-capability-and-failures.md
-→ 02-generalist-cognition-research.md
+先按项目 doc/base/README.md 取得共同根设计和适用研究
 → 03-problem-representation-and-control.md
 → 04-model-harness-brain-boundary.md
 → 05-design-derivation.md
@@ -36,8 +32,8 @@ v7 是当前正在形成的 Brain 研究与设计版本。
 
 | 文档 | 主要角色 |
 |---|---|
-| 01-llm-capability-and-failures.md | 当前模型能力 / failure evidence，以及直接 design implication |
-| 02-generalist-cognition-research.md | 人类高水平通用认知研究，以及哪些机制值得迁移到 Agent |
+| [2026-09-23 模型能力研究原稿](01-llm-capability-and-failures.md) | v7 当时采用的模型能力与失误研究依据；当前共同研究入口见项目 Base |
+| [高水平通用认知研究](02-generalist-cognition-research.md) | 人类高水平通用认知专项研究；由共同索引按需引导查阅 |
 | 03-problem-representation-and-control.md | 对 frame、浅看、证据越级、metacognitive control 的当前综合理解 |
 | 04-model-harness-brain-boundary.md | Model / Harness / Brain / Tool / User 的当前责任边界 |
 | 05-design-derivation.md | 从 Base + evidence 向 Brain 设计推导的详细工作文档 |

@@ -3,11 +3,11 @@
 brain 文档现在区分四层：
 
 ~~~text
-base/
-    跨版本根锚点：初始背景、用户目标、长期设计思想、认识论纪律
+项目 doc/base/
+    Brain、Carry 及相关实现共同根设计
 
 v7/
-    当前正在形成的研究与设计：
+    v7 研究与设计记录：
     evidence → interpretation → derivation → current architecture → to validate
 
 v1..v6/
@@ -23,9 +23,9 @@ archive/
 
 | 目录 | 状态 | 用途 |
 |---|---|---|
-| [base/](base/) | **Stable cross-version anchors** | Brain 为什么存在、用户真正要什么、长期设计思想和认识论纪律。Base 不拥有当前版本 Architecture。 |
-| [v7/](v7/) | **Active research / design** | 当前 Brain 重设计版本。正在从 LLM failure boundary、cognition research 与真实 case 推导新 architecture；尚未进入 production Prompt / implementation。 |
-| [v6/](v6/) | **Implemented / Verified** | 当前 production baseline。v7 未获最终批准前，production 仍以 v6 / 当前代码现实为准。 |
+| [项目 Base](../../../doc/base/README.md) | **共同根设计** | 共同背景、目标、长期设计思想和认识论纪律。 |
+| [v7/](v7/) | **版本研究记录** | 记录 v7 当时的研究与架构设计；现行工作与部署状态按最新决定、工作记录和代码核实。 |
+| [v6/](v6/) | **Implemented / Verified** | v7 研究开始时的生产基线；现行部署以实际代码及运行证据为准。 |
 | [v5/](v5/) | **Frozen predecessor / Implemented baseline** | v6 的 multi-project 前代基线。 |
 | [v4/design-draft.md](v4/design-draft.md) | **Implemented in source / Manual acceptance pending** | 历史 model-facing cognition interface 调整记录。 |
 | [v3/](v3/) | **Frozen full specification baseline** | 历史完整规格与实现基线。 |
@@ -35,22 +35,12 @@ archive/
 
 ## 重新设计 Brain 时怎样读
 
-先恢复不能被当前方案改写的根锚点：
+先按 [项目 Base](../../../doc/base/README.md) 取得共同根设计与模型研究。Brain 历史接口专项决定见 [base/README.md](base/README.md)。
 
-~~~text
-base/README.md
-→ base/01-origin-and-goal.md
-→ base/02-design-philosophy.md
-→ base/03-epistemic-discipline.md
-→ base/04-fact-intent-expression-model.md
-~~~
-
-然后进入当前 v7：
+涉及 v7 设计时，按需进入：
 
 ~~~text
 v7/README.md
-→ v7/01-llm-capability-and-failures.md
-→ v7/02-generalist-cognition-research.md
 → v7/03-problem-representation-and-control.md
 → v7/04-model-harness-brain-boundary.md
 → v7/05-design-derivation.md
@@ -68,9 +58,9 @@ v7/README.md
 → 被模型误当成原始目的
 ~~~
 
-## v7 当前阶段
+## v7 当时的研究阶段
 
-Base / v7 第一轮文档整理已经完成；当前已获批准继续 **v7 Architecture 收敛**。
+以下是 v7 文档形成时的研究与审核状态；具体当前实施状态按实际代码、工作记录及用户最新决定核对。
 
 尚未获得：
 
@@ -101,7 +91,7 @@ Base / v7 第一轮文档整理已经完成；当前已获批准继续 **v7 Arch
 
 ## 上位方法
 
-- [base/](base/)：Brain 的跨版本根锚点。
-- [v7/](v7/)：当前研究和新架构设计。
+- [项目 Base](../../../doc/base/README.md)：共同跨版本根设计。
+- [v7/](v7/)：v7 研究与架构设计记录，按具体问题查阅。
 - [../design-rule.md](../../../doc/design-rule.md)：复杂软件工作的设计 / 验证方法。
 - [../ai-mds/agent-dev-rules.md](../../../doc/ai-mds/agent-dev-rules.md)：Agent 项目的 Prompt / Context / Tool / State 分工与真实 Replay / Eval 方法。

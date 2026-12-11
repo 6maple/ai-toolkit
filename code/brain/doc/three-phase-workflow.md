@@ -4,7 +4,7 @@
 
 ## 目标与设计关系
 
-根本依据是 [用户目的](base/01-origin-and-goal.md)、[设计取向](base/02-design-philosophy.md)、[事实—意图—表达模型及例子](base/04-fact-intent-expression-model.md)。目标是正确理解用户完整意图、追查决定结果的事实关系、主动取得专业方法，并据此计划、执行、验收和持续修正，减少用户重复说明与纠偏。
+根本依据是 [用户目的](../../../doc/base/01-origin-and-goal.md)、[设计取向](../../../doc/base/02-design-philosophy.md)、[事实—意图—表达模型及例子](../../../doc/base/04-fact-intent-expression-model.md)。目标是正确理解用户完整意图、追查决定结果的事实关系、主动取得专业方法，并据此计划、执行、验收和持续修正，减少用户重复说明与纠偏。
 
 ```mermaid
 flowchart TD

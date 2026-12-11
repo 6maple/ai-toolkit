@@ -8,7 +8,7 @@
 
 ## 依据与边界
 
-Base 的[初始目标](../../base/01-origin-and-goal.md)和[设计思想](../../base/02-design-philosophy.md)已要求准确与省事同时成立，也已区分模型负责的调查、专业判断与用户拥有的决定。这里把“达成一致”落实为当前行动所需的共同依据，并细化到记忆包正文；无需把每次说明理解变成一次等待确认的流程。[Clark 与 Brennan 对沟通中共同理解的研究](https://web.stanford.edu/~clark/1990s/Clark%2C%20H.H.%20_%20Brennan%2C%20S.E.%20_Grounding%20in%20communication_%201991.pdf)把理解标准放在当前目的所需程度和双方总体沟通成本上；[2025 年关于澄清提问的研究](https://aclanthology.org/2025.findings-naacl.306/)指出，是否提问取决于可推断的解释和用户对速度、审慎程度的需要。这些来源支持设计方向，不能证明这份记忆正文已在 Brain 宿主中达到效果。
+Base 的[初始目标](../../../../../doc/base/01-origin-and-goal.md)和[设计思想](../../../../../doc/base/02-design-philosophy.md)已要求准确与省事同时成立，也已区分模型负责的调查、专业判断与用户拥有的决定。这里把“达成一致”落实为当前行动所需的共同依据，并细化到记忆包正文；无需把每次说明理解变成一次等待确认的流程。[Clark 与 Brennan 对沟通中共同理解的研究](https://web.stanford.edu/~clark/1990s/Clark%2C%20H.H.%20_%20Brennan%2C%20S.E.%20_Grounding%20in%20communication_%201991.pdf)把理解标准放在当前目的所需程度和双方总体沟通成本上；[2025 年关于澄清提问的研究](https://aclanthology.org/2025.findings-naacl.306/)指出，是否提问取决于可推断的解释和用户对速度、审慎程度的需要。这些来源支持设计方向，不能证明这份记忆正文已在 Brain 宿主中达到效果。
 
 ## 静态检查
 
