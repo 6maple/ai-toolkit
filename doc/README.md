@@ -2,50 +2,13 @@
 
 `doc/` 保存跨项目基线、ai-toolkit 项目规则和组件文档索引。组件自己的文档放在 `code/<capability>/doc/`。
 
-## Brain 的初始背景与当前设计入口
+## 项目共同背景、目的与研究
 
-Brain 文档现在明确区分“跨版本根锚点”和“当前版本研究 / 设计”。
+[项目 Base](base/README.md) 是 Brain、Carry 及相关实现共同背景、目的、长期设计思想与认识论纪律的正式入口。按该入口恢复共同认识，再按当前任务查阅有关模型研究、组件设计与真实代码。
 
-### 跨版本根锚点
+[模型能力、局限与实际失误](research/model-capabilities-and-limitations.md) · [高水平通用认知详细研究](../code/brain/doc/v7/02-generalist-cognition-research.md)
 
-[code/brain/doc/base/](../code/brain/doc/base/) 只保存：
-
-- Brain 最初为什么出现、真正希望改善什么；
-- “做对做准”与“自主省事”的用户目标；
-- 用户明确确认的长期设计思想；
-- 分清 fact / evidence / inference / hypothesis、避免把合理解释当现实等认识论纪律。
-
-Base 不保存当前版本的 LLM benchmark、Architecture、Prompt 或 implementation 方案。
-
-### 当前 v7
-
-[code/brain/doc/v7/](../code/brain/doc/v7/) 保存当前正在形成的：
-
-~~~text
-LLM / cognition / Harness evidence
-→ current interpretation
-→ design derivation
-→ current architecture
-→ open / to validate
-~~~
-
-当前 v7 正在重做 Brain 的 cognition bootstrap、routing、project continuity 与 maintenance，并显式以 LLM 的 hallucination、unreliable metacognition、attention / trigger failure、premature convergence 等能力边界为输入。
-
-v7 仍处于 **research / architecture design**，尚未批准最终 model-facing Prompt，也尚未授权基于该 Prompt 修改 production。
-
-### 阅读
-
-重新理解 Brain 时：
-
-~~~text
-code/brain/doc/base/
-→ code/brain/doc/v7/
-→ 按需要查看 code/brain/doc/archive/ 历史原始 evidence
-→ 对照对应历史版本或当前 production reality
-~~~
-
-详细版本状态与阅读顺序见 [code/brain/doc/README.md](../code/brain/doc/README.md)。
-
+各组件的版本与实际实现状态由其自身文档和代码说明。项目协作入口为 [AGENTS.md](../AGENTS.md)。
 
 ## Cross-project baseline
 
@@ -84,6 +47,6 @@ code/brain/doc/base/
 | [code/brain/doc/](../code/brain/doc/) | brain 版本化 Requirements / Contract / Acceptance / Design 与历史 evidence。 |
 | [Brain Codex 插件设计](../code/brain-codex-plugin/doc/codex-plugin.md) | Codex 宿主接入的需求、契约和设计依据。 |
 | [Brain Skill CLI 设计草稿](../code/brain-skill-toolkit-cli/doc/brain-skill-toolkit-design-draft.md) | CLI 和 Skill 的设计草稿及历史审核要点。 |
-| [dsh-plugin-carry Base](../code/dsh-plugin-carry/doc/base/README.md) | Carry 的立项背景、目的与原始讨论入口。 |
+| [DSH Carry 使用场景](../code/dsh-plugin-carry/doc/base/README.md) | DSH 特有的立项背景、使用场景与原始讨论入口。 |
 
 新增通用规则时，先判断它在其他项目是否仍自然成立：跨领域认知原则进入 `ai-think/core.md`，软件领域的跨阶段稳定原则进入 `ai-think/software-core.md`，阶段顺序和 Gate 进入 `ai-think/software-workflow.md`；只有 ai-toolkit 自身约定进入 `design-rule.md`。具体组件的产品规范保留在 `code/<capability>/doc/`。
