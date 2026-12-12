@@ -305,7 +305,10 @@ export async function openService(root, { run, log = () => {}, afterFile, signal
         .filter(([source,state])=>!rewritten.has(source) && state.settled && !state.position?.excludedMaintenance && !state.position?.rolePending && authorizeHistory(source,state.position) && state.position?.workspace===record.workspace &&
           Number.isSafeInteger(state.position.byte) && state.position.byte>0)
         .map(([sessionId,state])=>({sessionId,position:state.position})) : [];
-      const outcome = await run({ scope: stagedScope, directory, folder, materialsPath, record, signal, history });
+      if (!uuid.test(request.id)) throw Error('Invalid maintenance request ID');
+      const sessionBase = await checkedPath(root, join(root, 'maintenance-sessions', request.id));
+      const outcome = await run({ scope: stagedScope, directory, folder, materialsPath, record, signal, history,
+        sessionBase, queueRequestId: request.id });
       if (!outcome || typeof outcome.session !== 'string' || !outcome.session || typeof outcome.report !== 'string' || !outcome.report.trim()) throw new Error('Missing verified maintenance result');
       const after = await snapshotMemory(stagedScope);
       const current = await snapshotMemory(scope);

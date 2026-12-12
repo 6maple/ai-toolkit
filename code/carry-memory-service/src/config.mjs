@@ -14,7 +14,7 @@ export async function loadConfig(path, env = process.env) {
   if (typeof provider !== 'string' || !provider.trim() || typeof model !== 'string' || !model.trim()) throw new Error('Configure both memoryMaintenanceProvider and memoryMaintenanceModel');
   const command = env.CARRY_DSH_COMMAND || c.memoryMaintenanceCommand || 'dsh';
   const permission = c.memoryMaintenancePermissionPreset ?? 'auto';
-  const timeoutMs = c.memoryMaintenanceTimeoutMs ?? 240000;
+  const timeoutMs = c.memoryMaintenanceTimeoutMs ?? 30 * 60 * 1000;
   if (typeof command !== 'string' || !command || typeof permission !== 'string' || !permission ||
     !Number.isSafeInteger(timeoutMs) || timeoutMs < 1000) throw new Error('Invalid DSH maintenance settings');
   const patches = rows.filter(row => row !== selected[0]);

@@ -60,16 +60,22 @@ export async function readMemoryCores(scope: MemoryScope, signal?: AbortSignal):
   return Promise.all(paths.map(path => readCore(path, signal)));
 }
 
-export function memoryContext(scope: MemoryScope, cores: readonly CoreRead[], maintenance = false): string {
+type MemoryMode = boolean | 'investigation';
+
+export function memoryContext(scope: MemoryScope, cores: readonly CoreRead[], maintenance: MemoryMode = false): string {
   const lines = [
     '## Carry 长期记忆',
     '全局目录：' + scope.globalDir,
     scope.project ? '当前工作区：' + scope.project.workspace + '\n项目记忆目录：' + scope.project.directory
       : scope.workspaceError ? '项目记忆归属未确定：' + scope.workspaceError : '本次没有绑定项目记忆。',
-    '- 按各级入口读取条件用原生文件工具读取：必读项直接执行；其余仅明确无关时跳过，拿不准先读；已有可用正文直接使用。\n- 入口为空或不存在表示当前没有该入口的读取路线，依据实际任务继续可独立完成的工作；专题按索引逐层取得，缺入口时根据当前具体任务查找相关材料。\n- 按来源、时间与适用条件区分用户决定、事实、经验和推断；新依据改变旧认识时修订受影响部分。',
+    '- 按各级入口读取条件用原生文件工具读取：必读项直接执行；其余仅明确无关时跳过，拿不准先读；已有可用正文直接使用。\n- 入口为空或不存在表示当前没有该入口的读取路线，依据实际任务继续可独立完成的工作；专题按索引逐层取得，缺入口时根据当前具体任务查找相关材料。\n- ' +
+      (maintenance === 'investigation' ? '按来源、时间与适用条件区分用户决定、事实、经验和推断。发现新依据改变旧认识时，指出受影响的内容和依据。项目归属未明或必需正文无法读取时，说明影响和未核实的范围。'
+        : '按来源、时间与适用条件区分用户决定、事实、经验和推断；新依据改变旧认识时修订受影响部分。'),
+  ];
+  if (maintenance !== 'investigation') lines.push(
     maintenance ? '本批记忆维护在以上实际目录进行。项目归属未确定或必需正文无法读取时，说明影响，保留未完成的材料范围。'
       : '用户明确要求保存、修订或遗忘长期记忆时，调用 carry_remember 提交实际来源；工作中确认值得长期保存的认识时，主动提交 note，写清依据及适用条件。独立维护服务根据实际交流和工作积累长期认识。本次工作立即使用用户最新有效要求；当前工作不直接修改长期记忆文件。',
-  ];
+  );
   for (const core of cores) {
     lines.push('### 核心文件：' + core.path);
     if (core.status === 'present') lines.push(core.text || '文件存在，正文为空。');
@@ -79,7 +85,7 @@ export function memoryContext(scope: MemoryScope, cores: readonly CoreRead[], ma
   return lines.join('\n\n');
 }
 
-export async function loadCarryMemory(agent: Agent, scope: MemoryScope, signal: AbortSignal, maintenance = false, registrationCtx:Context=agent.ctx) {
+export async function loadCarryMemory(agent: Agent, scope: MemoryScope, signal: AbortSignal, maintenance: MemoryMode = false, registrationCtx:Context=agent.ctx) {
   const cores = await readMemoryCores(scope, signal);
   registrationCtx.systemPrompt.context({
     name: 'carry-memory', order: agent.ctx.systemPrompt.getContextOrder('SUBAGENT_DELEGATION') + 2,

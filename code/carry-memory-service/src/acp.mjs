@@ -56,7 +56,7 @@ async function terminate(child, exit, exited) {
 }
 
 export function createDshRunner(config, { log = () => {}, fixturePatch = [] } = {}) {
-  return async function run({ scope, directory, folder, materialsPath, record, signal, screeningPrompt, history = [] }) {
+  return async function run({ scope, directory, folder, materialsPath, record, signal, screeningPrompt, history = [], sessionBase, queueRequestId }) {
     const home = join(directory, 'dsh-home');
     const cwd = record.workspace ?? join(directory, 'empty-workspace');
     await mkdir(home, { recursive: true });
@@ -72,10 +72,17 @@ export function createDshRunner(config, { log = () => {}, fixturePatch = [] } = 
     })),null,2));
     const runId = randomUUID();
     const plugin = join(directory, 'maintenance.mjs'), patch = join(directory, 'patch.json');
-    const parameters = { runId, requestId: record.id, scope, folder, cwd, control, receipt, diagnostics, permission: config.permission, screening: !!screeningPrompt, evidence, sourceSpecs };
+    const sessionRoot = screeningPrompt ? undefined : join(sessionBase, runId);
+    const source = record.native ? 'native' : record.kind === 'automatic' ? 'automatic' : 'manual';
+    let noInvestigations = false;
+    const parameters = { runId, source, queueRequestId, requestId: record.id, scope, folder, cwd, control, receipt, diagnostics, permission: config.permission, screening: !!screeningPrompt, evidence, sourceSpecs };
     await writeFile(plugin, 'import { applyMaintenance, inject } from ' + JSON.stringify(new URL('./dsh-plugin.mjs', import.meta.url).href) +
       ';\nexport { inject };\nexport function apply(ctx) { return applyMaintenance(ctx, ' + JSON.stringify(parameters) + '); }\n', 'utf8');
     const patches = [...config.patches, ...fixturePatch];
+    if (sessionRoot) {
+      patches.push({ id: 'session-persistence-jsonl', config: { root: sessionRoot } },
+        { id: 'spill-local', config: { root: join(folder, 'spill'), cleanupPeriodDays: 0 } });
+    }
     if(record.native?.images?.length)patches.push({id:'acp',config:{provider:config.provider,model:config.model}});
     if (config.permission === 'auto') patches.push({ insert: [{ id: 'auto-review', name: '@deepseek-ai/dsh-experimental-auto-review' }] });
     patches.push({ insert: [{ id: 'carry-memory-execution', name: plugin }] });
@@ -152,6 +159,7 @@ export function createDshRunner(config, { log = () => {}, fixturePatch = [] } = 
           if (r.error) throw new Error(r.error);
           if (r.attempt !== attempt || r.sessionId !== currentSession || r.requestId !== record.id || r.reason?.kind !== 'completed' ||
             !Array.isArray(r.events) || !r.events.some(e => e.type === 'turn/end' && e.data.turn === r.turn)) throw new Error('Unverified native M' + phase + ' receipt');
+          if (step === 3) noInvestigations = r.investigations === 0;
           return { text: chunks.join(''), events: r.events, submission: r.submission, missingSubmission: r.missingSubmission };
         }
         if (screeningPrompt) {
@@ -160,7 +168,11 @@ export function createDshRunner(config, { log = () => {}, fixturePatch = [] } = 
           await request('session/close', { sessionId: currentSession });
           return selection;
         }
-        const outcome = await runMemoryRounds({ scope, folder, materialsPath, evidenceGuidance, async send(step, text) {
+        const outcome = await runMemoryRounds({ investigation: true, scope, folder, materialsPath, evidenceGuidance, async send(step, text) {
+          if (step === 2 || step === 3) {
+            text += '\n\n全局记忆只能写入全局目录的 USER.md 和 topics/ 下的 Markdown 文件。';
+            if (scope.project) text += '项目记忆只能写入当前项目记忆目录的 MEMORY.md 和 topics/ 下的 Markdown 文件。';
+          }
           if (step === 3) {
             const reviewPath = join(folder, 'review-materials.txt');
             const review = await optionalJson(reviewPath);
@@ -188,6 +200,12 @@ export function createDshRunner(config, { log = () => {}, fixturePatch = [] } = 
       try { child.stdin.end(); } catch {}
       const endedResult = await bounded(exit, 10000, 'DSH process exit');
       if (endedResult.code !== 0) throw new Error('DSH process exited without success: ' + endedResult.code);
+      // Only a verified final receipt and a clean ACP exit establish that no
+      // investigation needs its parent log. Keep uncertain runs for diagnosis.
+      if (sessionRoot && noInvestigations) {
+        await rm(sessionRoot, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 })
+          .catch(() => log('Could not remove unused DSH session directory: ' + runId));
+      }
       return result;
     } catch (error) {
       await drainDiagnostics();

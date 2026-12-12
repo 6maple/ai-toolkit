@@ -23,7 +23,7 @@ The configuration is a DSH patch list. The worker consumes the
     memoryMaintenanceModel: deepseek-v4.1-flash
     # memoryMaintenanceCommand: D:/path/to/dsh.cmd
     # memoryMaintenancePermissionPreset: auto
-    # memoryMaintenanceTimeoutMs: 240000
+    # memoryMaintenanceTimeoutMs: 1800000
 - id: llm-pi-ai
   config:
     providers:
@@ -37,6 +37,11 @@ put secret values in this file. The worker uses the configured DSH command (or
 `CARRY_DSH_COMMAND`, or PATH's `dsh`) and requires the official ACP capability.
 The default permission preset is DSH Auto review. A denied request that
 requires human approval is cancelled in unattended operation.
+
+Each ACP prompt has a fixed 30-minute time limit by default. Screening, M1,
+M2, M3 and any M3 continuation each get their own timer. Investigations share
+the time remaining in the calling stage. Set `memoryMaintenanceTimeoutMs`
+to override this limit in milliseconds. The worker reads the setting at startup.
 
 ```sh
 # A one-shot drain, useful for isolated tests:
@@ -103,12 +108,29 @@ and queue, and check for unfinished native requests or existing native increment
 positions. The independent service refuses these legacy states rather than
 guessing how to convert them. An older DSH or Pi Carry plugin may hold the queue lock even when automatic maintenance is disabled. Stop old writers before starting the service. The current DSH and Pi clients submit requests without opening the queue. Existing CLI explicit and note submissions continue through the service. If legacy completed requests exist, review deduplication before switching. Do not run a second writer or restore an older plugin against the active root.
 
-The ACP child receives the native DSH System Prompt with Carry's existing
-maintenance section, native Auto review, and the three existing stage
-messages. The program binds each stage to the actual ACP session and prompt,
-and checks the native completion receipt. If M3 ends normally without ever attempting the finish tool, one continuation in the same session is allowed. A failed or incomplete finish, or a second missing finish, leaves the request failed. M1 provides native read and glob only; M3 receives exact before/after file paths. Its file-tool guard keeps writes
-inside the selected working memory scope, with no writes during M1. It is
-not an operating-system sandbox or a replacement for native AI approval.
+The service binds the three maintenance stages to one ACP session and checks
+each native receipt. M1 can read files and search paths. M2 and M3 can also
+edit the selected memory working copy. M3 receives before and current file
+paths. If it ends normally without attempting the finish tool, it gets one
+continuation. A failed or incomplete finish or a second missing finish leaves
+the request failed. File guards complement native approval and do not provide
+an operating system sandbox.
+
+During any maintenance stage the main agent can call
+`carry_memory_investigate` for an independent check. It supplies the question,
+material locations and any relevant history. The child has a fresh session
+with only `read` and `glob`. The call waits for its report and file tool
+failures. The main agent decides what to write and submits the result.
+
+Investigation runs retain native DSH logs under
+`maintenance-sessions/<requestId>/<runId>/` in the memory root. Find the
+request ID in the receipt. The parent's `plugin:carry/investigation` event
+links the stage and tool call ID to the child ID in `subagent/catalog`.
+Retries have separate run IDs. These logs can contain sensitive conversation
+text and tool results. Protect them like the memory itself. The service
+removes session logs after a clean run with no investigations. Interrupted
+or uncertain runs may leave logs for diagnosis. Temporary material and
+spill files expire with the run.
 
 ## Verification
 

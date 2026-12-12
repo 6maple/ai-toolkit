@@ -3,7 +3,7 @@ import { join, relative } from 'node:path';
 import type { MemoryScope } from './memory-store.mts';
 import type { SessionEvent } from '@deepseek-ai/dsh-session';
 import type { MaintenanceReport } from './memory-finish.mts';
-import { formMemory, maintainMemory, reviewMemory } from './memory-prompts.mts';
+import { memoryPrompts } from './memory-prompts.mts';
 
 type Snapshot = Map<string,string>;
 export async function snapshotMemory(scope:MemoryScope):Promise<Snapshot> {
@@ -63,9 +63,11 @@ export function unresolvedWriteFailures(events:readonly SessionEvent[]) {
 
 export async function runMemoryRounds(options:{
   scope:MemoryScope; folder:string; materialsPath:string;evidenceGuidance?:string;
+  investigation?:boolean;
   send(step:number,text:string):Promise<{text:string;events:readonly SessionEvent[];submission?:MaintenanceReport}>;
 }) {
   const {scope,folder,materialsPath,send}=options;
+  const { formMemory, maintainMemory, reviewMemory } = memoryPrompts(options.investigation);
   const before=await snapshotMemory(scope);
   const beforeDir=join(folder,'before');
   await mkdir(beforeDir,{recursive:true});

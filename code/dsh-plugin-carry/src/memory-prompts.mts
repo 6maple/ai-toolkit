@@ -1,6 +1,7 @@
 export const maintenanceRole = `你的职责是根据助手的实际交流和工作，持续积累和修正长期认识，使助手以后能够更准确地理解用户并提供高质量的专业服务。`;
 
-export const formMemory = `## 目标
+export function memoryPrompts(investigation = false) {
+  const formMemory = `## 目标
 
 从本批实际交流和工作中形成对未来工作有价值、可据以行动的长期认识。
 
@@ -37,7 +38,11 @@ For example, if a user expresses displeasure or frustration ("Why did you do tha
 
 结合上下文确认泛称与明确对象的对应关系；仍无法确认时保留不确定性。
 
-CONSOLIDATE related statements into ONE fact when possible.
+${investigation ? `当一个主题可以单独调查，且独立核查能补足重要证据或检验关键判断时，调用 carry_memory_investigate。写明要查清的问题、相关交流和工作材料的位置，以及需要核实的说法或相互矛盾的证据。
+
+核对报告的来源及随附的读取失败记录，对影响结论的发现回查原始材料。缺少关键依据时，继续查找能解决问题的资料，仍无法核实时说明影响。由你综合各主题的发现，形成待维护的认识。
+
+` : ''}CONSOLIDATE related statements into ONE fact when possible.
 
 尽可能将相关陈述合并为一项认识，同时保留各自的实际依据、适用条件及可回查来源；不合并主题、时间状态或适用范围不同的内容。需要理解旧认识或过去的决定时，读取相关已有记忆和原始资料。
 
@@ -69,7 +74,7 @@ Reusable guidance distilled from execution evidence: key decisions, applicabilit
 若本批没有值得维护的长期认识，明确写明“本批没有需要维护的长期认识”，避免返回空白。
 `;
 
-export const maintainMemory = `## 目标
+  const maintainMemory = `## 目标
 
 根据本批形成的长期认识和实际资料，完成长期记忆维护，使未来的助手能够在需要时正确取得和使用这些认识。
 
@@ -81,7 +86,13 @@ export const maintainMemory = `## 目标
 
 同时回查原始交流中用户明确提出的记住、更新或忘掉要求，按原话及前文确认对象和范围。
 
-## 综合修订
+${investigation ? `### 专项核实
+
+当新旧依据之间的关系可以单独核实，且核实结果会影响取舍时，在修改相关正文前调用 carry_memory_investigate。提供「本批待维护认识」中的相关原文、旧记忆及原始材料的位置，说明需要辨明的对象、时间或适用条件。核实是否需要新增时，给出相应的记忆入口。
+
+结合报告和随附的读取失败记录，回查影响取舍的原文。缺少覆盖或删除的依据时，保留原认识并说明疑点。由你决定如何修订、归入何处，并更新正文和索引。
+
+` : ''}## 综合修订
 
 A fact the document already states needs no operation.
 
@@ -125,7 +136,7 @@ Facts are NOT given in the order they happened: old conversations are imported l
 
 使用已提供的记忆目录和文件工具，实际完成需要的修改。没有值得新增或修订的认识时保持现状。回读修改后的正文及受影响的索引，按主题记录实际变化、重要依据和仍未完成的事项及其影响。`;
 
-export const reviewMemory = `## 目标
+  const reviewMemory = `## 目标
 
 核对本批长期记忆的实际维护结果，使重要认识得到正确保留、修订，并能在未来工作中逐层取得。
 
@@ -135,7 +146,13 @@ export const reviewMemory = `## 目标
 
 上一阶段的报告用于了解其处理结果和判断，实际原始材料、修改前后正文及工具结果用于核实这些判断。对照报告列出的变更与实际变更清单及正文，确认报告内容准确；报告未列出的实际变更也需要核对。
 
-## 检视
+${investigation ? `## 独立复核
+
+当一个重要主题或一组修改可以独立复核，且复核有助于发现遗漏或误改时，在修正相关文件前调用 carry_memory_investigate。交给调查 Agent 要核查的问题、前文「本批待维护认识」和「上轮实际报告」中的相关原文、原始材料入口、变更清单路径及对应的修改前和当前文件路径。附上已知的相关失败操作、对象和后续回读结果，包括前面调查中仍影响判断的读取失败。缺少前序原文时，标明缺口和本次能复核的范围。没有变更时，给出应核对的记忆入口。
+
+核对报告中的证据及随附的读取失败记录。对影响结论的发现回查原文和当前文件，补查尚未核实的关键事项。由你完成整体检视、修正和回读，在提交时说明仍影响结果的缺口。
+
+` : ''}## 检视
 
 1. **完整性：** 对照本批原始交流、实际工作和形成的长期认识，检查重要的用户目标、明确要求、决定、纠正、事实和经验是否得到维护。用户一次明确提出的长期要求也应得到保留。检查是否遗漏了会影响未来理解和行动的具体条件、例外及来源。
 2. **依据与归属：** 核对新增或修订认识是否有实际依据，是否准确区分用户明确表达、实际观察、助手或工具报告及模型推断。检查是否把助手自述、未经核实的原因、未获批准的方案或一次性任务过程写成已确认的长期认识。
@@ -156,4 +173,8 @@ Do not tidy. No rewording, reordering, or reformatting of surviving content.
 取得仍缺少的关键依据，修正实际发现的问题，并重新读取修改后的正文及受影响的索引。修正时保留仍然成立的内容，只改变有依据证明需要改变的部分。
 
 没有改动时，同样核对是否确实没有需要维护的认识。完成后报告实际修正、重要依据和仍未完成的事项及其影响。`;
+  return { formMemory, maintainMemory, reviewMemory };
+}
+
+export const { formMemory, maintainMemory, reviewMemory } = memoryPrompts();
 
