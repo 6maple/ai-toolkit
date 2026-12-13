@@ -1,0 +1,8 @@
+@import "tailwindcss" source(none);
+@import "./business.css";
+@source "../";
+
+:host {
+  display: block;
+  min-width: 0;
+}

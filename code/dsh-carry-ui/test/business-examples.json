@@ -1,0 +1,389 @@
+[
+  {
+    "kind": "answer",
+    "data": {
+      "title": "知识库选型",
+      "answer": "先采用静态文档站试点",
+      "conditions": [
+        {
+          "label": "适用条件",
+          "value": "编辑者以技术团队为主"
+        },
+        {
+          "label": "主要代价",
+          "value": "非技术人员编辑门槛较高"
+        }
+      ],
+      "details": [
+        {
+          "title": "理由",
+          "text": "试点优先验证内容组织和检索效果。"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "overview",
+    "data": {
+      "title": "团队知识库试点",
+      "groups": [
+        {
+          "title": "人员与协作",
+          "tone": "rose",
+          "fields": [
+            {
+              "label": "使用者",
+              "value": "12 名成员"
+            },
+            {
+              "label": "维护",
+              "value": "技术团队"
+            }
+          ]
+        },
+        {
+          "title": "内容与发布",
+          "tone": "teal",
+          "fields": [
+            {
+              "label": "内容",
+              "value": "规范、手册、常见问题"
+            },
+            {
+              "label": "发布",
+              "value": "内部文档站"
+            }
+          ]
+        },
+        {
+          "title": "试点目标",
+          "tone": "cyan",
+          "text": "主要文档容易查找，变更有明确维护者。"
+        },
+        {
+          "title": "组织方式",
+          "tone": "violet",
+          "fields": [
+            {
+              "label": "分类",
+              "value": "按工作任务"
+            },
+            {
+              "label": "检索",
+              "value": "标题与正文"
+            }
+          ]
+        },
+        {
+          "title": "共享边界",
+          "tone": "slate",
+          "text": "仅限授权内部资料。"
+        },
+        {
+          "title": "当前状态",
+          "tone": "blue",
+          "fields": [
+            {
+              "label": "检索",
+              "value": "未通过"
+            },
+            {
+              "label": "试用",
+              "value": "待验证"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "profile",
+    "data": {
+      "name": "静态文档站",
+      "description": "由版本库维护内容，生成内部阅读网站。",
+      "fields": [
+        {
+          "label": "主要用户",
+          "value": "技术团队"
+        },
+        {
+          "label": "编辑方式",
+          "value": "Markdown 文件"
+        },
+        {
+          "label": "发布范围",
+          "value": "内部访问"
+        }
+      ],
+      "groups": [
+        {
+          "title": "维护方式",
+          "tone": "teal",
+          "fields": [
+            {
+              "label": "内容",
+              "value": "版本库"
+            },
+            {
+              "label": "审核",
+              "value": "合并前评审"
+            }
+          ]
+        },
+        {
+          "title": "使用条件",
+          "tone": "slate",
+          "fields": [
+            {
+              "label": "编辑能力",
+              "value": "熟悉基础文档语法"
+            },
+            {
+              "label": "访问",
+              "value": "具备内部访问控制"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "explain",
+    "data": {
+      "title": "搜索索引与全文搜索",
+      "definition": "全文搜索依赖搜索索引来快速定位文档。",
+      "concepts": [
+        {
+          "title": "搜索索引",
+          "tone": "violet",
+          "text": "把文档内容整理成可快速查询的数据。"
+        },
+        {
+          "title": "全文搜索",
+          "tone": "cyan",
+          "text": "找到匹配查询的文档；结果取决于索引覆盖范围和更新状态。"
+        }
+      ],
+      "relations": ["全文搜索从索引中查询"],
+      "details": [
+        {
+          "title": "为什么页面存在却搜不到？",
+          "text": "页面可以直接访问，并不能证明它已进入索引。"
+        }
+      ],
+      "example": "新增手册的链接已可打开，但搜索标题仍可能没有结果。"
+    }
+  },
+  {
+    "kind": "compare",
+    "data": {
+      "title": "三个候选 · 目标：快速试点",
+      "recommendation": "技术团队试点优先 A",
+      "options": [
+        {
+          "id": "a",
+          "name": "A · 静态文档站",
+          "summary": "技术团队维护；编辑门槛较高。"
+        },
+        {
+          "id": "b",
+          "name": "B · 托管知识库",
+          "summary": "浏览器编辑；协作方便，费用待确认。"
+        },
+        {
+          "id": "c",
+          "name": "C · 自托管 Wiki",
+          "summary": "内部部署；维护责任增加。"
+        }
+      ],
+      "conditions": "如编辑人员或部署约束发生变化，再评估 B、C。",
+      "criteria": [
+        {
+          "label": "编辑方式",
+          "values": [
+            {
+              "optionId": "a",
+              "value": "版本库与文件"
+            },
+            {
+              "optionId": "b",
+              "value": "浏览器编辑"
+            },
+            {
+              "optionId": "c",
+              "value": "浏览器编辑"
+            }
+          ]
+        },
+        {
+          "label": "成本条件",
+          "values": [
+            {
+              "optionId": "a",
+              "value": "维护投入"
+            },
+            {
+              "optionId": "b",
+              "value": "订阅费用待确认"
+            },
+            {
+              "optionId": "c",
+              "value": "主机及维护投入"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "result",
+    "data": {
+      "title": "尚未通过验收",
+      "items": [
+        {
+          "name": "文档页面",
+          "status": "passed"
+        },
+        {
+          "name": "内容分类",
+          "status": "passed"
+        },
+        {
+          "name": "访问权限",
+          "status": "passed"
+        },
+        {
+          "name": "全文检索",
+          "status": "failed",
+          "detail": "部分已发布页面未出现在搜索结果中，需要先定位遗漏原因。"
+        },
+        {
+          "name": "成员试用",
+          "status": "pending"
+        },
+        {
+          "name": "维护交接",
+          "status": "notStarted"
+        }
+      ],
+      "remaining": "检索问题解决后开展试用，再完成维护交接。"
+    }
+  },
+  {
+    "kind": "diagnosis",
+    "data": {
+      "symptom": "部分页面无法通过搜索找到",
+      "causes": [
+        {
+          "text": "页面未被索引收录",
+          "certainty": "suspected"
+        }
+      ],
+      "impact": "成员可能遗漏相关文档",
+      "direction": "核对索引收录与更新范围",
+      "details": [
+        {
+          "title": "判断依据",
+          "text": "页面访问正常，但目前没有索引记录，无法确认具体原因。"
+        },
+        {
+          "title": "验证",
+          "text": "用原先无法命中的文档标题及关键词复查。"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "notice",
+    "data": {
+      "items": [
+        {
+          "severity": "info",
+          "title": "范围说明",
+          "message": "试点只覆盖团队内部文档。"
+        },
+        {
+          "severity": "tip",
+          "title": "整理建议",
+          "message": "优先从使用频率高的文档入手。"
+        },
+        {
+          "severity": "warning",
+          "title": "资料共享限制",
+          "message": "客户资料必须先确认共享权限。"
+        },
+        {
+          "severity": "danger",
+          "title": "停止条件",
+          "message": "发现未授权的敏感资料时，停止发布相关页面。"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "steps",
+    "data": {
+      "title": "试点完成路径",
+      "items": [
+        {
+          "action": "确认资料范围",
+          "goal": "产出可共享清单"
+        },
+        {
+          "action": "整理文档",
+          "goal": "形成分类与页面"
+        },
+        {
+          "action": "验证检索",
+          "goal": "主要文档可找到"
+        },
+        {
+          "action": "开展成员试用",
+          "goal": "收集查找反馈"
+        },
+        {
+          "action": "完成维护交接",
+          "goal": "明确维护责任"
+        }
+      ],
+      "conditions": "先确认共享权限；检索通过后才邀请成员试用。"
+    }
+  },
+  {
+    "kind": "evidence",
+    "data": {
+      "claim": "试点尚不具备推广条件",
+      "assessment": "全文检索未通过，且没有成员实际试用结果。",
+      "limitations": "尚无成员实际查找效率数据。",
+      "items": [
+        {
+          "title": "页面和分类检查",
+          "finding": "证明内容已组织并可访问。",
+          "support": "inconclusive",
+          "scope": "不能证明检索和实际使用效果",
+          "source": "示例：页面检查记录"
+        },
+        {
+          "title": "检索失败记录",
+          "finding": "部分页面无法搜索到，验收条件尚未满足。",
+          "support": "supports",
+          "source": "示例：检索检查记录"
+        },
+        {
+          "title": "直接访问正常",
+          "finding": "页面访问本身正常。",
+          "support": "inconclusive",
+          "source": "示例：访问检查记录"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "svg",
+    "data": {
+      "title": "CSS 盒模型",
+      "description": "由内向外：内容、内边距、边框、外边距。示意图不代表实际尺寸。",
+      "markup": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 340 230\"><title>盒模型四层</title><rect x=\"4\" y=\"4\" width=\"332\" height=\"222\" rx=\"6\" fill=\"var(--carry-slatebg)\" stroke=\"var(--carry-slate)\" stroke-dasharray=\"4 3\"/><text x=\"170\" y=\"25\" text-anchor=\"middle\" font-size=\"13\" fill=\"var(--carry-slate)\">外边距 margin</text><rect x=\"24\" y=\"34\" width=\"292\" height=\"170\" rx=\"4\" fill=\"var(--carry-amberbg)\" stroke=\"var(--carry-amber)\"/><text x=\"170\" y=\"53\" text-anchor=\"middle\" font-size=\"13\" fill=\"var(--carry-amber)\">边框 border</text><rect x=\"43\" y=\"63\" width=\"254\" height=\"123\" rx=\"3\" fill=\"var(--carry-tealbg)\" stroke=\"var(--carry-teal)\"/><text x=\"170\" y=\"82\" text-anchor=\"middle\" font-size=\"13\" fill=\"var(--carry-teal)\">内边距 padding</text><rect x=\"63\" y=\"94\" width=\"214\" height=\"74\" rx=\"3\" fill=\"var(--carry-bluebg)\" stroke=\"var(--carry-blue)\"/><text x=\"170\" y=\"126\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"650\" fill=\"var(--carry-blue)\">内容 content</text><text x=\"170\" y=\"145\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--carry-muted)\">文字、图片等</text></svg>"
+    }
+  }
+]
