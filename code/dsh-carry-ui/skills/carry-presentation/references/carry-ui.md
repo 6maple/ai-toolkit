@@ -27,26 +27,26 @@
 
 ## 业务组件
 
-| 组件                                           | 用途                       |
-| ---------------------------------------------- | -------------------------- |
-| [dsh-carry-answer](components/answer.md)       | 核心判断与理由、条件       |
-| [dsh-carry-overview](components/overview.md)   | 复杂事项的主要方面及结论   |
-| [dsh-carry-profile](components/profile.md)     | 对象的身份、简介与属性     |
-| [dsh-carry-explain](components/explain.md)     | 概念、机制和关系           |
-| [dsh-carry-compare](components/compare.md)     | 多个方案的共同维度比较     |
-| [dsh-carry-result](components/result.md)       | 多项检查或工作的实际结果   |
-| [dsh-carry-diagnosis](components/diagnosis.md) | 问题原因、影响、处理与验证 |
-| [dsh-carry-notice](components/notice.md)       | 重要前提、限制或风险       |
-| [dsh-carry-steps](components/steps.md)         | 有明确顺序的行动或过程     |
-| [dsh-carry-evidence](components/evidence.md)   | 主张、依据、反证与范围     |
-| [dsh-carry-svg](components/svg.md)             | 静态图形                   |
+| 组件                                           | 用途                               |
+| ---------------------------------------------- | ---------------------------------- |
+| [dsh-carry-answer](components/answer.md)       | 呈现核心判断及其理由与条件。       |
+| [dsh-carry-overview](components/overview.md)   | 呈现复杂事项的整体概况及主要方面。 |
+| [dsh-carry-profile](components/profile.md)     | 呈现对象的简介与属性。             |
+| [dsh-carry-explain](components/explain.md)     | 呈现概念、机制及其关系。           |
+| [dsh-carry-compare](components/compare.md)     | 对照多个对象或方案的共同属性。     |
+| [dsh-carry-result](components/result.md)       | 呈现多项结果及其状态。             |
+| [dsh-carry-diagnosis](components/diagnosis.md) | 呈现问题、原因及其确定程度。       |
+| [dsh-carry-notice](components/notice.md)       | 突出显示需要注意的信息。           |
+| [dsh-carry-steps](components/steps.md)         | 呈现有顺序的内容。                 |
+| [dsh-carry-evidence](components/evidence.md)   | 呈现主张及其依据。                 |
+| [dsh-carry-svg](components/svg.md)             | 呈现自定义静态矢量图形。           |
 
 ## 基础呈现元素
 
 基础呈现元素可放在任意文本业务组件内，和普通 HTML 一起使用。
 
-| 元素                                           | 用途                                 |
-| ---------------------------------------------- | ------------------------------------ |
-| [dsh-carry-tag](components/tag.md)             | 短标签、分类、独立名称和简短状态     |
-| [dsh-carry-item](components/item.md)           | 标题、说明、属性及相关内容组成的条目 |
-| [details / summary](components/collapsible.md) | 可展开的补充内容                     |
+| 元素                                           | 用途                               |
+| ---------------------------------------------- | ---------------------------------- |
+| [dsh-carry-tag](components/tag.md)             | 呈现简短的行内标签，支持多种样式。 |
+| [dsh-carry-item](components/item.md)           | 组合相关内容，形成独立条目。       |
+| [details / summary](components/collapsible.md) | 提供可展开和收起的内容区域。       |
