@@ -400,10 +400,6 @@ export function present(host: HTMLElement, kind: Kind): HTMLElement {
     if (svg) {
       svg.setAttribute("aria-label", svg.querySelector("title")?.textContent ?? title ?? "SVG");
       const wrap = el("div", "cu-svg");
-      // Use the validated viewBox to avoid stretching a small drawing to card width.
-      const width = Number(svg.getAttribute("viewBox")?.split(/\s+/u)[2]);
-      if (Number.isFinite(width) && width > 0)
-        wrap.style.width = `min(100%, ${Math.min(width, 520)}px)`;
       svg.replaceWith(wrap);
       wrap.append(svg);
     }

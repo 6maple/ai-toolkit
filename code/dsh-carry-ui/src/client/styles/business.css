@@ -37,15 +37,14 @@
   --cu-subheading: 15px;
   --cu-caption: 13px;
   --cu-gap: 8px;
-  --cu-measure: 600px;
   color-scheme: light;
   color: var(--carry-ink);
   background: var(--carry-paper);
   border: 1px solid var(--carry-line);
   border-radius: 9px;
   padding: 13px 16px;
-  max-width: min(100%, var(--cu-measure));
-  width: fit-content;
+  width: 100%;
+  max-width: 100%;
   box-sizing: border-box;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -88,12 +87,6 @@
 .cu-frame *::after {
   box-sizing: border-box;
   min-width: 0;
-}
-.cu-frame[data-kind="notice"][data-notice-group="yes"] {
-  width: min(100%, var(--cu-measure));
-}
-.cu-frame[data-kind="answer"] {
-  --cu-measure: 540px;
 }
 .cu-frame[data-kind="answer"],
 .cu-frame[data-kind="notice"],
@@ -561,8 +554,8 @@
   font-weight: 680;
 }
 .cu-svg {
+  width: 100%;
   max-width: 100%;
-  width: min(520px, 100%);
   color: var(--carry-ink);
 }
 .cu-svg svg {
@@ -572,9 +565,6 @@
   max-width: 100%;
   font-family: inherit;
   fill: currentColor;
-}
-.cu-content figcaption {
-  max-width: 56ch;
 }
 @container (max-width: 320px) {
   .cu-frame {
@@ -813,29 +803,6 @@
   content: "进入条件 · ";
 }
 
-/* Give relationships room within the normal reply column. The intrinsic width
-   remains suitable for a single short statement or a small static graphic. */
-.cu-frame:not([data-kind="svg"]):has(
-    .cu-content
-      :where(
-        li + li,
-        .cu-pair + .cu-pair,
-        section + section,
-        .cu-counts,
-        .cu-steps,
-        .cu-claim,
-        .cu-concept
-      )
-  ) {
-  min-width: min(100%, 460px);
-}
-.cu-frame:not([data-kind="svg"]):has(
-    .cu-content
-      :where(table, .cu-highlights, .cu-overview-aspects, .cu-causal-children, .cu-proof-pair)
-  ) {
-  min-width: min(100%, 540px);
-}
-
 /* Composable presentation elements inside business components. */
 .cu-content dsh-carry-tag {
   display: inline-block;
@@ -907,7 +874,4 @@
 }
 .cu-content details[open] > :not(summary) + :not(summary) {
   margin-top: 6px;
-}
-.cu-frame:not([data-kind="svg"]):has(.cu-content dsh-carry-item + dsh-carry-item) {
-  min-width: min(100%, 460px);
 }

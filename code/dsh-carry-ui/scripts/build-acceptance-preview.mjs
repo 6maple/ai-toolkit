@@ -119,11 +119,16 @@ const boot = `
       const host=f.getRootNode().host.getBoundingClientRect();
       const body=f.querySelector(".cu-content").getBoundingClientRect();
       if(r.width>host.width+1 || r.width>sample.clientWidth+1 || f.scrollWidth>f.clientWidth+1 || body.right>r.right+1) problems.push("横向溢出: "+i+" "+f.dataset.kind+" "+r.width+"/"+host.width);
+      if(Math.abs(r.width-host.width)>1) problems.push("组件未占满回复列: "+i+" "+f.dataset.kind+" "+r.width+"/"+host.width);
       if(f.dataset.theme!==theme) problems.push("主题不一致: "+i);
       if(!f.textContent.trim()) problems.push("空内容: "+i);
       if(f.dataset.kind!=="notice" && getComputedStyle(f).backgroundColor === "rgba(0, 0, 0, 0)") problems.push("缺少背景: "+i);
       const svg=f.querySelector(".cu-svg svg");
-      if(f.dataset.kind==="svg" && (!svg || svg.getBoundingClientRect().width<40 || svg.getBoundingClientRect().height<40)) problems.push("SVG 尺寸错误");
+      if(f.dataset.kind==="svg") {
+        const sr=svg?.getBoundingClientRect();
+        const vb=svg?.viewBox.baseVal;
+        if(!sr || !vb || sr.width<=0 || sr.height<=0 || Math.abs(sr.width-body.width)>1 || Math.abs(sr.height-sr.width*vb.height/vb.width)>1) problems.push("SVG 宽度或比例错误: "+i);
+      }
       const btn=f.querySelector(".cu-theme-toggle");
       const first=f.querySelector(".cu-content");
       if(btn && first) {

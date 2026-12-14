@@ -139,6 +139,7 @@ test("built plugin renders all eleven types, validates inputs, and switches them
     assert.equal(frames[8].querySelectorAll(".cu-steps li").length, 5);
     assert.equal(frames[9].querySelectorAll(".cu-evidence > li").length, 2);
     assert.equal(frames[10].querySelector(".cu-svg svg").getAttribute("viewBox"), "0 0 340 220");
+    assert.equal(frames[10].querySelector(".cu-svg").style.width, "");
     assert.equal(elements()[0].localName, "dsh-carry-answer");
     assert.ok(frames[0].querySelector("strong"));
     assert.ok(frames[2].querySelector("code"));
