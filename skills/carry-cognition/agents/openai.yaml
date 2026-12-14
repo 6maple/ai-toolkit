@@ -1,6 +1,6 @@
 interface:
   display_name: "Carry 认知"
-  short_description: "委派单个继承上下文的子代理连续完成 C1–C4 分步认知，产出核实过的任务委托"
-  default_prompt: "使用 $carry-cognition，立即委派同一个认知子代理依次完成 C1–C4，梳理当前委托的真实目标与验收标准。"
+  short_description: "同一认知子代理连续完成四轮认知，同级监控子代理从准备开始跟进并及时提醒偏差"
+  default_prompt: "使用 $carry-cognition，梳理当前委托的真实目标、约束和验收标准。"
 policy:
   allow_implicit_invocation: false

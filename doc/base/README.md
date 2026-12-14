@@ -30,7 +30,7 @@ Carry 还以学习高水平人际沟通为明确追求：从消息和交流情�
 | --- | --- |
 | 高水平通用认知研究 | [详细研究](../../code/brain/doc/v7/02-generalist-cognition-research.md) |
 | Brain 的具体设计与实现 | [Brain 文档入口](../../code/brain/doc/README.md) |
-| Carry 共享认知 Skill（Codex、Claude Code、AGY） | [carry-cognition](../../skills/carry-cognition/SKILL.md)，按任务查宿主细则及阶段正文；此处为研发资料入口，Skill 使用条件以其自身定义为准 |
+| Carry 共享认知 Skill（跨宿主共享） | [carry-cognition](../../skills/carry-cognition/SKILL.md)，按任务查阶段正文和监控说明；此处为研发资料入口，Skill 使用条件以其自身定义为准 |
 | Carry 长期记忆及维护 | [carry-remember](../../skills/carry-remember/SKILL.md)、[记忆维护服务](../../code/carry-memory-service/README.md)，结合实际代码与任务 |
 | Pi 扩展 | [pi-plugin-carry](../../code/pi-plugin-carry/README.md) |
 | DSH 插件 | [DSH 组件工作指引](../../code/dsh-plugin-carry/AGENTS.md) |
