@@ -1,0 +1,152 @@
+[
+  {
+    "id": "overview-text",
+    "code": "<dsh-carry-overview ><p>范围不限于单一团队。</p><ul><li>当前范围未知</li></ul></dsh-carry-overview>",
+    "marker": "当前范围未知"
+  },
+  {
+    "id": "overview-sections",
+    "code": "<dsh-carry-overview ><section slot=\"summary\"><p>仅有一项需要理解。</p></section></dsh-carry-overview>",
+    "marker": "仅有一项"
+  },
+  {
+    "id": "answer-heading",
+    "code": "<dsh-carry-answer heading=\"可以先使用现有基线\"></dsh-carry-answer>",
+    "marker": "现有基线"
+  },
+  {
+    "id": "profile-table",
+    "code": "<dsh-carry-profile ><table><tr><th scope=\"row\">容量</th><td>未知</td></tr></table></dsh-carry-profile>",
+    "marker": "容量"
+  },
+  {
+    "id": "explain-no-order",
+    "code": "<dsh-carry-explain ><section><h4>A</h4><p>输入</p></section><p slot=\"relation\">两者并列</p><section><h4>B</h4><p>输出</p></section></dsh-carry-explain>",
+    "marker": "两者并列"
+  },
+  {
+    "id": "compare-single-axis",
+    "code": "<dsh-carry-compare ><p>仅核实了一种方案。</p></dsh-carry-compare>",
+    "marker": "仅核实"
+  },
+  {
+    "id": "compare-column-candidates",
+    "code": "<dsh-carry-compare ><table slot=\"criteria\"><thead><tr><th>维度</th><th scope=\"col\">甲</th><th scope=\"col\">乙</th></tr></thead><tbody><tr><th scope=\"row\">适用范围</th><td>宽</td><td>窄</td></tr></tbody></table></dsh-carry-compare>",
+    "marker": "适用范围"
+  },
+  {
+    "id": "compare-row-candidates",
+    "code": "<dsh-carry-compare ><table slot=\"criteria\"><tr><th>方案</th><th>取舍</th></tr><tr data-recommended=\"true\"><th scope=\"row\">甲</th><td>范围较宽</td></tr><tr><th scope=\"row\">乙</th><td>暂未核实</td></tr></table></dsh-carry-compare>",
+    "marker": "暂未核实"
+  },
+  {
+    "id": "compare-extra-note",
+    "code": "<dsh-carry-compare ><p>条件不同。</p><table><tr><th colspan=\"2\">两个维度</th></tr><tr><td>甲</td><td>乙</td></tr></table><p>还需查证。</p></dsh-carry-compare>",
+    "marker": "还需查证"
+  },
+  {
+    "id": "result-partial-marking",
+    "code": "<dsh-carry-result ><section><h4>已检视</h4><ul><li data-status=\"passed\">模块甲<ul><li data-status=\"passed\">子检查</li></ul></li><li>模块乙未提供状态</li><li data-status=\"unknown\">模块丙</li></ul></section></dsh-carry-result>",
+    "marker": "模块乙未提供状态"
+  },
+  {
+    "id": "result-text",
+    "code": "<dsh-carry-result ><p>尚无实际检查结果。</p></dsh-carry-result>",
+    "marker": "尚无实际检查结果"
+  },
+  {
+    "id": "diagnosis-no-cause",
+    "code": "<dsh-carry-diagnosis ><p>故障可复现，原因尚不明确。</p><p>等待日志。</p></dsh-carry-diagnosis>",
+    "marker": "等待日志"
+  },
+  {
+    "id": "diagnosis-mixed",
+    "code": "<dsh-carry-diagnosis ><ul slot=\"causes\"><li data-certainty=\"confirmed\"><h4>索引遗漏</h4><p>日志</p><ul slot=\"causes\"><li data-certainty=\"confirmed\">配置错误</li><li data-certainty=\"suspected\">更新异常</li><li data-certainty=\"unknown\">其他原因尚待调查</li></ul><ul><li data-certainty=\"suspected\">普通补充列表</li></ul></li></ul></dsh-carry-diagnosis>",
+    "marker": "普通补充列表"
+  },
+  {
+    "id": "diagnosis-no-invented-edge",
+    "code": "<dsh-carry-diagnosis ><ul><li data-certainty=\"confirmed\">问题原因<ul slot=\"causes\"><li data-certainty=\"confirmed\">未明确父列表的关系</li></ul></li></ul></dsh-carry-diagnosis>",
+    "marker": "未明确父列表"
+  },
+  {
+    "id": "notice-no-severity",
+    "code": "<dsh-carry-notice ><p>实际范围以合同为准。</p></dsh-carry-notice>",
+    "marker": "实际范围"
+  },
+  {
+    "id": "steps-no-outcome",
+    "code": "<dsh-carry-steps ><ol><li>打开文件。</li><li>核对内容。</li></ol></dsh-carry-steps>",
+    "marker": "核对内容"
+  },
+  {
+    "id": "steps-text",
+    "code": "<dsh-carry-steps ><p>目前只有一项行动：等待授权。</p></dsh-carry-steps>",
+    "marker": "等待授权"
+  },
+  {
+    "id": "steps-stage-specific",
+    "code": "<dsh-carry-steps ><ol><li><p>获得授权。</p><p slot=\"outcome\">获批记录。</p><p>附加说明。</p></li><li><p slot=\"conditions\">授权有效。</p><p>执行。</p></li></ol></dsh-carry-steps>",
+    "marker": "附加说明"
+  },
+  {
+    "id": "evidence-no-record",
+    "code": "<dsh-carry-evidence ><p>未取得实际材料，目前无法判断。</p></dsh-carry-evidence>",
+    "marker": "无法判断"
+  },
+  {
+    "id": "evidence-multi-claim",
+    "code": "<dsh-carry-evidence ><section slot=\"claim\"><h4>接口可用</h4><p slot=\"lead\">有记录。</p><ul><li data-support=\"supports\"><h4>记录一</h4><p>初步发现</p><p>补充发现</p><p slot=\"boundary\">仅限固定样例</p><small>来源甲</small><small>来源乙</small><a href=\"https://example.com/\">原始记录</a></li></ul></section><section slot=\"claim\"><h4>真实体验已达标</h4><p>目前无法确认。</p></section></dsh-carry-evidence>",
+    "marker": "来源乙"
+  },
+  {
+    "id": "evidence-legacy",
+    "code": "<dsh-carry-evidence ><ul><li data-support=\"supports\">旧判断的证据</li></ul></dsh-carry-evidence>",
+    "marker": "旧判断的证据"
+  },
+  {
+    "id": "svg",
+    "code": "<dsh-carry-svg ><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 50 30\"><text x=\"1\" y=\"12\">文字</text></svg></dsh-carry-svg>",
+    "marker": "文字"
+  },
+  {
+    "id": "museum-overview",
+    "code": "<dsh-carry-overview ><p slot=\"lead\">这次参观重点是理解作品的时代背景。</p><section slot=\"summary\"><h4>绘画</h4><p>留出时间仔细看作品。</p></section><p>两类展品的具体开放情况尚未核实。</p><section slot=\"summary\"><h4>雕塑</h4><p>从不同角度观察形体。</p></section></dsh-carry-overview>",
+    "marker": "具体开放情况尚未核实"
+  },
+  {
+    "id": "recipe-steps",
+    "code": "<dsh-carry-steps ><p>食材按实际人数准备。</p><ol><li>洗净蔬菜。<ul><li>分开处理。</li></ul></li><li><h4>烹调</h4><p>按实际成熟程度调整。</p></li></ol></dsh-carry-steps>",
+    "marker": "分开处理"
+  },
+  {
+    "id": "study-explain",
+    "code": "<dsh-carry-explain ><p>比较两种学习方法的适用情境。</p><table><thead><tr><th>方法</th><th>用途</th></tr></thead><tbody><tr><td>练习</td><td>检查掌握程度</td></tr><tr><td>复习</td><td>回顾已学内容</td></tr></tbody></table><p>可以结合使用。</p></dsh-carry-explain>",
+    "marker": "可以结合使用"
+  },
+  {
+    "id": "product-compare",
+    "code": "<dsh-carry-compare ><section slot=\"options\"><section><h4>纸质笔记</h4><p>便于手写。</p></section><section><h4>电子笔记</h4><p>便于检索。</p></section></section><section slot=\"criteria\"><h4>使用方式</h4><dl><dt>纸质笔记</dt><dd>直接书写</dd><dt>电子笔记</dt><dd>设备输入</dd></dl></section></dsh-carry-compare>",
+    "marker": "设备输入"
+  },
+  {
+    "id": "literary-evidence",
+    "code": "<dsh-carry-evidence ><section slot=\"claim\"><h4>某意象反映人物心情</h4><p>还需要联系前后文。</p><ul><li data-support=\"inconclusive\"><blockquote>示意文本</blockquote><p>孤立片段存在多种解释。</p><small>来源：合成示例</small><p slot=\"boundary\">不能单靠片段确认作者意图。</p></li></ul></section></dsh-carry-evidence>",
+    "marker": "示意文本"
+  },
+  {
+    "id": "event-results",
+    "code": "<dsh-carry-result ><h4>已收到的回复</h4><ul><li data-status=\"passed\">场地已确认</li><li>其他人员的回复还没收到</li></ul><p>未统计所有参与者。</p></dsh-carry-result>",
+    "marker": "未统计所有参与者"
+  },
+  {
+    "id": "plant-diagnosis",
+    "code": "<dsh-carry-diagnosis ><p>叶片发黄；目前未检查土壤和光照。</p><section><h4>待排查</h4><ul><li data-certainty=\"suspected\">浇水条件不合适</li><li>其他因素待了解</li></ul></section><p>先记录实际环境。</p></dsh-carry-diagnosis>",
+    "marker": "其他因素待了解"
+  },
+  {
+    "id": "overview-long-highlight",
+    "code": "<dsh-carry-overview ><dl slot=\"highlights\"><dt>当前条件</dt><dd>适用于需要完整记录实际材料和相关条件的情况，具体结果取决于已有信息及读者当前的任务，尚不具备直接作出最终判断的依据。</dd><dt>阶段</dt><dd>审核中</dd></dl></dsh-carry-overview>",
+    "marker": "尚不具备直接作出最终判断的依据"
+  }
+]

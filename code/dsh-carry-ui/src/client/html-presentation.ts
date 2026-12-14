@@ -98,7 +98,7 @@ function fields(root: HTMLElement) {
   }
 }
 function rowList(root: HTMLElement, attr: "data-status" | "data-certainty" | "data-support") {
-  const rows = [...root.querySelectorAll<HTMLElement>(":scope > ul > li")];
+  const rows = [...root.querySelectorAll<HTMLElement>(`li[${attr}]`)];
   const counts = new Map<string, number>();
   for (const item of rows) {
     const value = item.getAttribute(attr) ?? "";
@@ -109,7 +109,12 @@ function rowList(root: HTMLElement, attr: "data-status" | "data-certainty" | "da
           ? certainty[value as keyof typeof certainty]
           : support[value as keyof typeof support];
     if (!config) continue;
-    const [label, tone] = config;
+    const [baseLabel, tone] = config;
+    const claim = attr === "data-support" ? item.closest("section.cu-claim") : null;
+    const explicitClaim = claim
+      ?.querySelector(":scope > h3,:scope > h4,:scope > h5")
+      ?.textContent?.trim();
+    const label = claim && value === "supports" ? (explicitClaim ? "支持主张" : "支持") : baseLabel;
     const sym =
       attr === "data-status"
         ? states[value as keyof typeof states][2]
@@ -124,18 +129,33 @@ function rowList(root: HTMLElement, attr: "data-status" | "data-certainty" | "da
               : "CircleHelp";
     const head = el("div", "cu-row-head");
     const title = item.querySelector(":scope > h3,:scope > h4,:scope > h5");
-    if (title) head.append(title);
     head.append(badge(label, tone, sym));
-    item.prepend(head);
-    counts.set(value, (counts.get(value) ?? 0) + 1);
-    item.parentElement?.classList.add(
-      attr === "data-status" ? "cu-results" : attr === "data-support" ? "cu-evidence" : "cu-causes",
-      "cu-rows",
-    );
+    if (title) {
+      title.before(head);
+      head.prepend(title);
+    } else item.prepend(head);
+    if (attr !== "data-status" || !item.parentElement?.closest("li[data-status]"))
+      counts.set(value, (counts.get(value) ?? 0) + 1);
+    if (
+      item.parentElement?.localName === "ul" &&
+      Array.from(item.parentElement.children).every(
+        (child) => child.localName === "li" && child.hasAttribute(attr),
+      )
+    )
+      item.parentElement.classList.add(
+        attr === "data-status"
+          ? "cu-results"
+          : attr === "data-support"
+            ? "cu-evidence"
+            : "cu-causes",
+        "cu-rows",
+      );
   }
   if (attr === "data-status" && rows.length) {
     const summary = el("div", "cu-counts");
-    summary.setAttribute("aria-label", "共 " + rows.length + " 项");
+    const total = [...counts.values()].reduce((sum, n) => sum + n, 0);
+    const title = el("small", "cu-count-context", "已标记状态的顶层事项 · " + total + " 项");
+    summary.setAttribute("aria-label", title.textContent ?? "状态汇总");
     for (const [value, n] of counts) {
       const [label, tone] = states[value as keyof typeof states];
       const item = el("span", "cu-count");
@@ -143,8 +163,21 @@ function rowList(root: HTMLElement, attr: "data-status" | "data-certainty" | "da
       item.append(el("strong", "cu-count-value", String(n)), el("span", "cu-count-label", label));
       summary.append(item);
     }
-    const first = root.querySelector(":scope > ul");
-    if (first) root.insertBefore(summary, first);
+    const distribution = el("div", "cu-distribution");
+    distribution.setAttribute("aria-hidden", "true");
+    for (const [value, n] of counts) {
+      const segment = el("span");
+      segment.dataset.tone = states[value as keyof typeof states][1];
+      segment.style.flex = String(n);
+      distribution.append(segment);
+    }
+    const first = [...root.children].find(
+      (node) => node.matches("ul,ol") || node.querySelector("li[data-status]"),
+    );
+    if (first)
+      (root.insertBefore(title, first),
+        root.insertBefore(summary, first),
+        root.insertBefore(distribution, first));
   }
 }
 export function present(host: HTMLElement, kind: Kind): HTMLElement {
@@ -163,7 +196,7 @@ export function present(host: HTMLElement, kind: Kind): HTMLElement {
   if (kind === "overview") {
     let i = 0;
     for (const node of root.querySelectorAll<HTMLElement>(
-      ":scope > dl, :scope > section.cu-summary",
+      ":scope > dl:not(.cu-highlights), :scope > section.cu-summary",
     )) {
       if (node.localName === "dl") {
         node.classList.add("cu-overview");
@@ -178,6 +211,44 @@ export function present(host: HTMLElement, kind: Kind): HTMLElement {
     }
   }
   if (kind === "answer") root.querySelector(":scope > .cu-lead")?.classList.add("cu-answer");
+  if (kind === "overview" || kind === "profile") {
+    for (const pair of root.querySelectorAll<HTMLElement>(":scope > dl.cu-highlights > .cu-pair")) {
+      const values = pair.querySelectorAll(":scope > dd");
+      if (
+        values.length === 1 &&
+        (values[0].textContent?.trim().length ?? 0) <= 36 &&
+        !values[0].querySelector("p,dl,ul,ol,table,pre,section,blockquote")
+      ) {
+        pair.classList.add("cu-short-highlight");
+      }
+    }
+    // Only neighboring short peer sections can share a row; preserve their content and order.
+    let group: HTMLElement[] = [];
+    function flush() {
+      if (group.length > 1) {
+        const region = el("div", "cu-overview-aspects");
+        group[0].before(region);
+        region.append(...group);
+      }
+      group = [];
+    }
+    if (kind === "overview") {
+      for (const node of Array.from(root.childNodes)) {
+        if (node.nodeType === 3 && !node.textContent?.trim()) continue;
+        if (
+          node instanceof HTMLElement &&
+          node.matches("section.cu-summary") &&
+          node.children.length === 2 &&
+          node.querySelector(":scope > h4") &&
+          node.querySelector(":scope > p") &&
+          (node.textContent?.length ?? 0) < 95
+        )
+          group.push(node);
+        else flush();
+      }
+      flush();
+    }
+  }
   if (kind === "explain") {
     let i = 0;
     for (const section of root.querySelectorAll<HTMLElement>(":scope > section:not(.cu-details)")) {
@@ -191,17 +262,135 @@ export function present(host: HTMLElement, kind: Kind): HTMLElement {
       n.dataset.tone = tones[i % tones.length];
     });
   }
+  if (kind === "compare") {
+    const options = [...root.querySelectorAll<HTMLElement>(":scope > .cu-options > section")];
+    const names = options.map(
+      (n) =>
+        n
+          .querySelector(":scope > h3,:scope > h4,:scope > h5")
+          ?.textContent?.trim()
+          .replace(/\s+/gu, " ") ?? "",
+    );
+    if (names.length >= 2 && names.every(Boolean) && new Set(names).size === names.length) {
+      for (const dl of root.querySelectorAll(":scope > .cu-criteria > dl")) {
+        const terms = [...dl.querySelectorAll<HTMLElement>(":scope > .cu-pair > dt")];
+        const keys = terms.map((n) => n.textContent?.trim().replace(/\s+/gu, " ") ?? "");
+        if (
+          keys.length === names.length &&
+          new Set(keys).size === keys.length &&
+          keys.every((n) => names.includes(n))
+        ) {
+          terms.forEach((n, i) => {
+            n.dataset.tone = tones[names.indexOf(keys[i]) % tones.length];
+            n.classList.add("cu-candidate");
+          });
+        }
+      }
+    }
+    // Native tables may put candidates on either axis. Only explicitly marked candidate rows gain emphasis.
+    for (const row of root.querySelectorAll<HTMLTableRowElement>(
+      "table > tbody > tr[data-recommended=true]",
+    )) {
+      const h = row.cells[0];
+      if (h?.matches('th[scope="row"]') && h.textContent?.trim()) {
+        row.classList.add("cu-recommended");
+        h.append(el("small", "cu-recommendation", "建议候选"));
+      }
+    }
+  }
   if (kind === "result") rowList(root, "data-status");
-  if (kind === "diagnosis") rowList(root, "data-certainty");
-  if (kind === "evidence") rowList(root, "data-support");
-  if (kind === "steps")
+  if (kind === "diagnosis") {
+    for (const list of root.querySelectorAll("ul.cu-causes"))
+      list.classList.add("cu-explicit-causes");
+    rowList(root, "data-certainty");
+    // An explicitly nested causes list under a marked cause expresses upstream relationships.
+    // Unknown or unmarked causes get no causal connector.
+    for (const list of root.querySelectorAll<HTMLElement>("ul.cu-explicit-causes")) {
+      const parent = list.parentElement;
+      if (
+        !parent?.matches('li[data-certainty="confirmed"],li[data-certainty="suspected"]') ||
+        !parent.parentElement?.matches("ul.cu-explicit-causes")
+      )
+        continue;
+      // Only connect an unbroken, explicit causes chain. A neutral group is fine,
+      // but an ordinary nested list never implies an upstream relationship.
+      let ancestor: Element | null = parent.parentElement;
+      let valid = true;
+      while (ancestor?.parentElement?.localName === "li") {
+        const owner: Element = ancestor.parentElement;
+        if (
+          !owner.matches('li[data-certainty="confirmed"],li[data-certainty="suspected"]') ||
+          !owner.parentElement?.matches("ul.cu-explicit-causes")
+        ) {
+          valid = false;
+          break;
+        }
+        ancestor = owner.parentElement;
+      }
+      if (!valid) continue;
+      list.classList.add("cu-causal-children");
+      for (const child of Array.from(list.children)) {
+        if (!(child instanceof HTMLElement) || child.localName !== "li") continue;
+        const value = child.getAttribute("data-certainty");
+        if (value === "confirmed" || value === "suspected") {
+          child.dataset.carryRelation = value;
+          const head = child.querySelector(":scope > .cu-row-head");
+          const state = head?.querySelector(".cu-state");
+          if (state)
+            state.replaceWith(
+              el(
+                "span",
+                "cu-upstream",
+                value === "confirmed" ? "↑ 已确认上游关系" : "↑ 待验证上游关系",
+              ),
+            );
+        }
+      }
+    }
+  }
+  if (kind === "evidence") {
+    rowList(root, "data-support");
+    // Use a proof-boundary pair only for the explicit adjacent finding/boundary.
+    // All other content, including multiple paragraphs and citations, stays in source order.
+    for (const boundary of root.querySelectorAll<HTMLElement>("li[data-support] > p.cu-boundary")) {
+      // A proof boundary belongs to the whole evidence item. Only align it
+      // with a contiguous block of findings when that block is unambiguous.
+      const findings: Element[] = [];
+      let cursor = boundary.previousSibling;
+      while (cursor) {
+        if (cursor.nodeType === 3 && !cursor.textContent?.trim()) {
+          cursor = cursor.previousSibling;
+          continue;
+        }
+        if (!(cursor instanceof HTMLElement) || !cursor.matches("p:not([class])")) break;
+        findings.unshift(cursor);
+        cursor = cursor.previousSibling;
+      }
+      if (!findings.length) continue;
+      const preceding = [...boundary.parentElement!.children].slice(
+        0,
+        [...boundary.parentElement!.children].indexOf(boundary),
+      );
+      if (preceding.some((node) => !node.matches(".cu-row-head") && !findings.includes(node)))
+        continue;
+      const pair = el("div", "cu-proof-pair");
+      const block = el("div", "cu-findings");
+      findings[0].before(pair);
+      block.append(...findings);
+      pair.append(block, boundary);
+    }
+  }
+  if (kind === "steps") {
     for (const ol of root.querySelectorAll(":scope > ol")) ol.classList.add("cu-steps");
+    for (const outcome of root.querySelectorAll("li > .cu-outcome"))
+      outcome.prepend(el("strong", "cu-outcome-label", "完成依据 · "));
+  }
   if (kind === "notice") {
     const sev = host.getAttribute("severity") as keyof typeof notices;
     const [tone, sym] = notices[sev] ?? notices.info;
     root.dataset.tone = tone;
     root.classList.add("cu-notice");
-    root.dataset.severity = sev;
+    root.dataset.severity = notices[sev] ? sev : "info";
     const contents = el("div", "cu-notice-body");
     contents.append(...root.childNodes);
     root.append(icon(sym), contents);

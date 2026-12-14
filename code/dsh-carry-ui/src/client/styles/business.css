@@ -92,10 +92,7 @@
 .cu-frame[data-kind="notice"][data-notice-group="yes"] {
   width: min(100%, var(--cu-measure));
 }
-.cu-frame[data-kind="answer"],
-.cu-frame[data-kind="profile"],
-.cu-frame[data-kind="steps"],
-.cu-frame[data-kind="diagnosis"] {
+.cu-frame[data-kind="answer"] {
   --cu-measure: 540px;
 }
 .cu-frame[data-kind="answer"],
@@ -407,9 +404,8 @@
   font-weight: 600;
   padding-left: 10px;
 }
-.cu-relation::before {
-  content: "↓ ";
-  font-weight: 400;
+.cu-relation {
+  border-left: 2px dotted var(--carry-line);
 }
 .cu-boundary,
 .cu-conditions {
@@ -596,4 +592,322 @@
   .cu-count .cu-count-value {
     font-size: 23px;
   }
+}
+
+/* Independent reading forms. Optional semantic roles enrich native content. */
+.cu-frame[data-kind="overview"] {
+  border: 0;
+  border-radius: 0;
+  border-top: 3px solid var(--carry-blue);
+}
+.cu-frame[data-kind="profile"] {
+  border: 0;
+  border-radius: 0;
+  border-top: 2px solid var(--carry-line);
+}
+.cu-frame[data-kind="profile"] .cu-heading {
+  font-size: 23px;
+}
+.cu-frame[data-kind="profile"] .cu-content > section + section {
+  border-top: 1px solid var(--carry-line);
+  padding-top: 8px;
+}
+.cu-frame[data-kind="overview"] .cu-highlights,
+.cu-frame[data-kind="profile"] .cu-highlights {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  border-block: 1px solid var(--carry-line);
+  padding: 10px 0;
+}
+.cu-highlights > .cu-pair {
+  display: grid;
+  gap: 3px;
+  max-width: 100%;
+}
+.cu-highlights > .cu-short-highlight > dd {
+  font-size: 20px;
+  line-height: 1.35;
+  font-weight: 680;
+}
+.cu-overview-aspects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  border-bottom: 1px solid var(--carry-line);
+  padding-bottom: 8px;
+}
+.cu-overview-aspects > .cu-overview-group {
+  flex: 1 1 210px;
+  border: 0;
+  padding: 0 6px 0 0;
+}
+.cu-overview-aspects > .cu-overview-group > h4 {
+  font-size: 16px;
+}
+.cu-overview-aspects > .cu-overview-group > h4::before {
+  display: none;
+}
+.cu-overview-aspects > .cu-overview-group > :not(h3):not(h4) {
+  padding-left: 0;
+}
+.cu-content table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 0.94em;
+}
+.cu-content table th,
+.cu-content table td {
+  text-align: start;
+  vertical-align: top;
+  border-bottom: 1px solid var(--carry-line);
+  padding: 7px 8px;
+  overflow-wrap: anywhere;
+}
+.cu-content table caption {
+  text-align: start;
+  color: var(--carry-muted);
+  padding: 4px;
+}
+.cu-content table thead th {
+  background: var(--carry-soft);
+  font-size: 0.9em;
+}
+.cu-content table td small {
+  display: block;
+}
+.cu-content table .cu-recommended > th:first-child {
+  background: var(--carry-tealbg);
+  border-left: 3px solid var(--carry-teal);
+}
+.cu-content .cu-recommendation {
+  display: block;
+  color: var(--carry-teal);
+}
+.cu-content .cu-candidate {
+  color: var(--tone);
+}
+.cu-content table.cu-criteria {
+  display: table;
+}
+.cu-count-context {
+  color: var(--carry-muted);
+}
+.cu-distribution {
+  display: flex;
+  height: 7px;
+  gap: 2px;
+  border-radius: 3px;
+  overflow: hidden;
+}
+.cu-distribution > span {
+  min-width: 0;
+  background: var(--tone);
+}
+.cu-frame[data-kind="result"] .cu-results > li {
+  padding: 6px 0;
+}
+.cu-content .cu-excluded {
+  border-left: 2px solid var(--carry-muted);
+  padding: 7px 10px;
+  background: var(--carry-soft);
+}
+.cu-content ul.cu-causal-children {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-top: 6px;
+  padding: 0;
+}
+.cu-causal-children > li {
+  flex: 1 1 205px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 7px 10px !important;
+  margin: 0 !important;
+  border: 1px solid var(--carry-line);
+}
+.cu-causal-children > li[data-carry-relation="confirmed"] {
+  border-top: 2px solid var(--carry-teal);
+  background: var(--carry-tealbg);
+}
+.cu-causal-children > li[data-carry-relation="suspected"] {
+  border-top: 2px dashed var(--carry-amber);
+  background: var(--carry-amberbg);
+}
+.cu-upstream {
+  display: block;
+  font-weight: 650;
+}
+.cu-causal-children > li[data-carry-relation="confirmed"] .cu-row-head > .cu-upstream {
+  color: var(--carry-teal);
+}
+.cu-causal-children > li[data-carry-relation="suspected"] .cu-row-head > .cu-upstream {
+  color: var(--carry-amber);
+}
+.cu-claim {
+  display: grid;
+  gap: 6px;
+  border-top: 1px solid var(--carry-line);
+  padding-top: 9px;
+}
+.cu-proof-pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+}
+.cu-proof-pair > p,
+.cu-proof-pair > .cu-findings {
+  flex: 1 1 210px;
+  margin: 0;
+  padding: 8px 10px;
+  background: var(--carry-bluebg);
+}
+.cu-content .cu-proof-pair > .cu-boundary {
+  border-left: 2px dashed var(--carry-amber);
+  background: transparent;
+}
+.cu-frame[data-kind="evidence"] li > .cu-boundary::before,
+.cu-proof-pair > .cu-boundary::before {
+  content: "证明范围 · ";
+}
+.cu-steps > li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 11px;
+  top: 27px;
+  bottom: -4px;
+  border-left: 1px solid var(--carry-line);
+}
+.cu-steps > li {
+  padding-bottom: 8px;
+}
+.cu-content .cu-outcome {
+  background: var(--carry-tealbg);
+  border-left: 2px solid var(--carry-teal);
+  padding: 6px 9px;
+}
+.cu-content .cu-outcome-label {
+  color: var(--carry-teal);
+}
+
+/* Explicit causal relations only; unrelated or unknown items have no connecting line. */
+.cu-causal-children > li[data-carry-relation] {
+  position: relative;
+  margin-top: 12px !important;
+}
+.cu-causal-children > li[data-carry-relation]::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -13px;
+  height: 12px;
+  border-left: 2px solid var(--carry-teal);
+}
+.cu-causal-children > li[data-carry-relation="suspected"]::before {
+  border-left: 2px dashed var(--carry-amber);
+}
+.cu-steps > li > .cu-conditions::before {
+  content: "进入条件 · ";
+}
+
+/* Give relationships room within the normal reply column. The intrinsic width
+   remains suitable for a single short statement or a small static graphic. */
+.cu-frame:not([data-kind="svg"]):has(
+    .cu-content
+      :where(
+        li + li,
+        .cu-pair + .cu-pair,
+        section + section,
+        .cu-counts,
+        .cu-steps,
+        .cu-claim,
+        .cu-concept
+      )
+  ) {
+  min-width: min(100%, 460px);
+}
+.cu-frame:not([data-kind="svg"]):has(
+    .cu-content
+      :where(table, .cu-highlights, .cu-overview-aspects, .cu-causal-children, .cu-proof-pair)
+  ) {
+  min-width: min(100%, 540px);
+}
+
+/* Composable presentation elements inside business components. */
+.cu-content dsh-carry-tag {
+  display: inline-block;
+  width: fit-content;
+  max-width: 100%;
+  justify-self: start;
+  margin: 2px 4px 2px 0;
+  padding: 1px 8px;
+  vertical-align: baseline;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: var(--carry-soft);
+  color: var(--carry-muted);
+  font-size: var(--cu-caption);
+  font-weight: 550;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.cu-content dsh-carry-tag[variant="outline"] {
+  background: transparent;
+  border-color: var(--carry-line);
+}
+.cu-content dsh-carry-tag[variant="info"] {
+  color: var(--carry-blue);
+  background: var(--carry-bluebg);
+}
+.cu-content dsh-carry-tag[variant="success"] {
+  color: var(--carry-green);
+  background: var(--carry-greenbg);
+}
+.cu-content dsh-carry-tag[variant="warning"] {
+  color: var(--carry-amber);
+  background: var(--carry-amberbg);
+}
+.cu-content dsh-carry-tag[variant="danger"] {
+  color: var(--carry-red);
+  background: var(--carry-redbg);
+}
+.cu-content dsh-carry-item {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding-block: 6px;
+}
+.cu-content dsh-carry-item + dsh-carry-item {
+  border-top: 1px solid var(--carry-line);
+}
+.cu-content details {
+  border: 1px solid var(--carry-line);
+  border-radius: 6px;
+  padding: 6px 9px;
+  color: var(--carry-body);
+}
+.cu-content details > summary {
+  display: list-item;
+  cursor: pointer;
+  font-weight: 550;
+  color: var(--carry-muted);
+  overflow-wrap: anywhere;
+}
+.cu-content details > summary:focus-visible {
+  outline: 2px solid var(--carry-blue);
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+.cu-content details[open] > summary {
+  color: var(--carry-ink);
+  margin-bottom: 6px;
+}
+.cu-content details[open] > :not(summary) + :not(summary) {
+  margin-top: 6px;
+}
+.cu-frame:not([data-kind="svg"]):has(.cu-content dsh-carry-item + dsh-carry-item) {
+  min-width: min(100%, 460px);
 }

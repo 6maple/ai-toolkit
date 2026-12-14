@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
 
@@ -204,27 +204,82 @@ test("built plugin renders all eleven types, validates inputs, and switches them
     await pause();
     assert.ok(content().every((f) => f.dataset.theme !== themeBefore));
     assert.equal(mount.querySelectorAll("[data-fallback]").length, 0);
-    const host = await import("../lib/index.js");
-    let section;
-    host.apply({
-      systemPrompt: {
-        section(value) {
-          section = value;
-          return () => {};
-        },
-      },
-    });
-    const prompt = section.text({ session: { header: {} } });
-    const blocks = [...prompt.matchAll(/\x60{3}dsh-carry-ui\n([\s\S]*?)\n\x60{3}/gu)].map((m) => ({
-      code: m[1],
-    }));
-    assert.equal(blocks.length, 11);
+    const indexUrl = new URL(
+      "../skills/carry-presentation/references/carry-ui.md",
+      import.meta.url,
+    );
+    const index = await readFile(indexUrl, "utf8");
+    const links = [...index.matchAll(/\]\((components\/[a-z]+\.md)\)/gu)].map((m) => m[1]);
+    const docNames = [...htmlExamples.map((e) => e.kind), "tag", "item", "collapsible"];
+    assert.deepEqual(
+      links,
+      docNames.map((name) => "components/" + name + ".md"),
+    );
+    assert.deepEqual(
+      (await readdir(new URL("components/", indexUrl))).sort(),
+      docNames.map((name) => name + ".md").sort(),
+    );
+    assert.doesNotMatch(index, /\x60{3}dsh-carry-ui/u);
+    const blocks = [];
+    for (const [i, link] of links.entries()) {
+      const page = await readFile(new URL(link, indexUrl), "utf8");
+      assert.match(page, /^# /u);
+      assert.match(page, /^## 用法$/mu);
+      assert.match(page, /^## API$/mu);
+      const samples = [...page.matchAll(/\x60{3}dsh-carry-ui\r?\n([\s\S]*?)\r?\n\x60{3}/gu)];
+      assert.ok(samples.length > 0, link);
+      assert.equal(
+        page.split("\n").filter((line) => line.trim() === "```dsh-carry-ui").length,
+        samples.length,
+        link,
+      );
+      const name = docNames[i];
+      for (const [sampleIndex, m] of samples.entries()) {
+        const kind = { tag: "profile", item: "overview", collapsible: "answer" }[name] ?? name;
+        blocks.push({ code: m[1], name, sampleIndex, kind });
+      }
+    }
     render(blocks);
     await pause();
+    const docFrames = content();
     assert.deepEqual(
-      content().map((f) => f?.dataset.kind),
-      htmlExamples.map((e) => e.kind),
+      docFrames.map((f) => f?.dataset.kind),
+      blocks.map((b) => b.kind),
     );
+    assert.equal(mount.querySelectorAll("[data-fallback]").length, 0);
+    const docFrame = (name, sampleIndex = 0) =>
+      docFrames[blocks.findIndex((b) => b.name === name && b.sampleIndex === sampleIndex)];
+    assert.equal(docFrame("tag").querySelectorAll("dsh-carry-tag").length, 4);
+    assert.equal(docFrame("tag", 1).querySelectorAll("dsh-carry-tag").length, 6);
+    assert.equal(docFrame("item").querySelectorAll("dsh-carry-item").length, 2);
+    assert.equal(docFrame("collapsible").querySelector("details").open, false);
+    assert.equal(docFrame("collapsible", 1).querySelector("details").open, true);
+    assert.equal(docFrame("compare", 1).querySelectorAll(".cu-candidate").length, 4);
+
+    // The primitives compose inside every text component, including a native disclosure.
+    const kinds = htmlExamples.map((e) => e.kind).filter((kind) => kind !== "svg");
+    const primitiveBody =
+      '<p>类型：<dsh-carry-tag>React 19</dsh-carry-tag><dsh-carry-tag variant="outline">TypeScript</dsh-carry-tag><dsh-carry-tag variant="info">信息</dsh-carry-tag><dsh-carry-tag variant="success">通过</dsh-carry-tag><dsh-carry-tag variant="warning">待确认</dsh-carry-tag><dsh-carry-tag variant="danger">失败</dsh-carry-tag></p><dsh-carry-item><h4>工作内容</h4><p>独立条目</p><dsh-carry-tag>作者</dsh-carry-tag></dsh-carry-item><dsh-carry-item><p>第二项</p><details><summary>补充日志</summary><pre>trace log</pre></details><details open><summary>展开细节</summary><p>可见内容</p></details></dsh-carry-item>';
+    render(
+      kinds.map((kind) => ({
+        code: "<dsh-carry-" + kind + ">" + primitiveBody + "</dsh-carry-" + kind + ">",
+      })),
+    );
+    await pause();
+    assert.equal(content().length, kinds.length);
+    for (const frame of content()) {
+      assert.equal(frame.querySelectorAll("dsh-carry-tag").length, 7);
+      assert.equal(frame.querySelectorAll("dsh-carry-item").length, 2);
+      const disclosures = frame.querySelectorAll("details");
+      assert.equal(disclosures[0].open, false);
+      assert.equal(disclosures[1].open, true);
+      assert.ok(disclosures[0].textContent.includes("trace log"));
+      disclosures[0].querySelector("summary").click();
+      assert.equal(disclosures[0].open, true);
+      disclosures[0].querySelector("summary").click();
+      assert.equal(disclosures[0].open, false);
+    }
+    assert.equal(mount.querySelectorAll("[data-fallback]").length, 0);
 
     // No fixed business count cap; updates must preserve all supplied records.
     const large = {
@@ -269,6 +324,60 @@ test("built plugin renders all eleven types, validates inputs, and switches them
     assert.equal(content()[0].querySelector("img,script"), null);
     assert.equal(dom.window.injected, undefined);
 
+    // Optional business roles must not become mandatory forms. Exercise
+    // safe variations from engineering, everyday life, study and other tasks.
+    const flexible = JSON.parse(
+      await readFile(new URL("./flexible-html-examples.json", import.meta.url), "utf8"),
+    );
+    render(flexible.map(({ code }) => ({ code })));
+    await pause();
+    const flexibleFrames = content();
+    assert.equal(flexibleFrames.length, flexible.length);
+    assert.equal(mount.querySelectorAll("[data-fallback]").length, 0);
+    for (const [i, example] of flexible.entries()) {
+      const frame = flexibleFrames[i];
+      assert.ok(frame?.textContent.includes(example.marker), example.id);
+      const source = document.createElement("template");
+      source.innerHTML = example.code;
+      const walker = document.createTreeWalker(source.content, dom.window.NodeFilter.SHOW_TEXT);
+      let offset = 0;
+      let leaf;
+      while ((leaf = walker.nextNode())) {
+        const value = leaf.textContent.trim();
+        if (!value) continue;
+        const pos = frame.textContent.indexOf(value, offset);
+        assert.ok(pos >= offset, example.id + ": source text lost or reordered");
+        offset = pos + value.length;
+      }
+    }
+    const flexibleFrame = (id) => flexibleFrames[flexible.findIndex((item) => item.id === id)];
+    assert.equal(flexibleFrame("result-partial-marking").querySelectorAll(".cu-state").length, 3);
+    assert.ok(
+      flexibleFrame("result-partial-marking").textContent.includes("已标记状态的顶层事项 · 2 项"),
+    );
+    assert.equal(
+      flexibleFrame("diagnosis-mixed").querySelectorAll('[data-carry-relation="confirmed"]').length,
+      1,
+    );
+    assert.equal(
+      flexibleFrame("diagnosis-mixed").querySelectorAll('[data-carry-relation="suspected"]').length,
+      1,
+    );
+    assert.equal(
+      flexibleFrame("diagnosis-no-invented-edge").querySelectorAll("[data-carry-relation]").length,
+      0,
+    );
+    assert.ok(flexibleFrame("evidence-multi-claim").textContent.includes("支持主张"));
+    assert.ok(flexibleFrame("evidence-legacy").textContent.includes("支持判断"));
+    assert.equal(
+      flexibleFrame("compare-row-candidates").querySelectorAll(".cu-recommended").length,
+      1,
+    );
+    assert.equal(
+      flexibleFrame("overview-long-highlight").querySelectorAll(".cu-short-highlight").length,
+      1,
+    );
+
     // Local SVG references are isolated per graphic. Remote resources and active SVG are rejected.
     const svg =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><defs><linearGradient id="g"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="var(--carry-blue)"/></linearGradient></defs><rect width="40" height="40" fill="url(#g)"/></svg>';
@@ -283,6 +392,23 @@ test("built plugin renders all eleven types, validates inputs, and switches them
 
     const svgWrap = (inner) =>
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">' + inner + "</svg>";
+    // The expression-method examples also use the real production HTML interface.
+    const cases = await readFile(
+      new URL("../skills/carry-presentation/references/examples.md", import.meta.url),
+      "utf8",
+    );
+    const caseBlocks = [...cases.matchAll(/\x60{3}dsh-carry-ui\n([\s\S]*?)\n\x60{3}/gu)].map(
+      (m) => ({ code: m[1] }),
+    );
+    assert.equal(caseBlocks.length, 1);
+    render(caseBlocks);
+    await pause();
+    assert.deepEqual(
+      content().map((f) => f.dataset.kind),
+      ["result", "diagnosis", "notice"],
+    );
+    assert.equal(content()[0].querySelectorAll(".cu-results > li").length, 6);
+    assert.equal(mount.querySelectorAll("[data-fallback]").length, 0);
     const invalid = [
       ...[
         "<script>alert(1)</script>",
@@ -293,9 +419,27 @@ test("built plugin renders all eleven types, validates inputs, and switches them
         '<a href="javascript:alert(1)">bad</a>',
         "<dsh-carry-unknown>bad</dsh-carry-unknown>",
         "<template><p>bad</p></template>",
+        '<dsh-carry-tag variant="invalid">bad</dsh-carry-tag>',
+        '<dsh-carry-tag onclick="alert(1)">bad</dsh-carry-tag>',
+        "<dsh-carry-tag><script>alert(1)</script></dsh-carry-tag>",
+        "<dsh-carry-tag> </dsh-carry-tag>",
+        "<dsh-carry-item><img src=x></dsh-carry-item>",
+        "<dsh-carry-item></dsh-carry-item>",
+        "<details><p>missing summary</p></details>",
+        "<details><summary>one</summary><summary>two</summary></details>",
+        "<summary>outside details</summary>",
+        '<details ontoggle="alert(1)"><summary>bad</summary><p>log</p></details>',
       ].map((inner) => ({ code: "<dsh-carry-answer>" + inner + "</dsh-carry-answer>" })),
+      {
+        code: '<dsh-carry-compare><table><tr><td onclick="alert(1)">bad</td></tr></table></dsh-carry-compare>',
+      },
+      {
+        code: '<dsh-carry-compare><table><tr><td colspan="999999">bad</td></tr></table></dsh-carry-compare>',
+      },
       { code: '<dsh-carry-result><ul><li data-status="maybe">bad</li></ul></dsh-carry-result>' },
       { code: '<dsh-carry-notice severity="maybe"><p>bad</p></dsh-carry-notice>' },
+      { code: "<dsh-carry-tag>root tag</dsh-carry-tag>" },
+      { code: "<dsh-carry-item>root item</dsh-carry-item>" },
       { code: fence("answer", { answer: "Streaming" }), streaming: true },
       { code: fence("answer", { answer: "Wrong language" }), lang: "text" },
       { code: "<dsh-carry-answer>{bad json}</dsh-carry-answer>" },
