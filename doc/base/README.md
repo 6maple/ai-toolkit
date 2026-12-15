@@ -34,6 +34,7 @@ Carry 还以学习高水平人际沟通为明确追求：从消息和交流情�
 | Carry 长期记忆及维护 | [carry-remember](../../skills/carry-remember/SKILL.md)、[记忆维护服务](../../code/carry-memory-service/README.md)，结合实际代码与任务 |
 | Pi 扩展 | [pi-plugin-carry](../../code/pi-plugin-carry/README.md) |
 | DSH 插件 | [DSH 组件工作指引](../../code/dsh-plugin-carry/AGENTS.md) |
+| DSH Carry UI 信息表达与组件设计 | [Carry UI 工作入口](../../code/dsh-carry-ui/AGENTS.md) |
 | 其他组件 | [组件文档索引](../README.md) |
 
 Carry 当前工作记录见 `.brain-working/dsh-plugin-carray/README.md`（本机存在时），按所属实现及最新有效事项取得相关资料。具体模型、论文、实验、历史决策和旧方案按当前问题从相关研究或组件入口继续查阅。模型能力研究中的版本、样本及结论按原研究时间和适用条件使用。
