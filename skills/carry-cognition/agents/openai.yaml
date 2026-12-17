@@ -1,6 +1,6 @@
 interface:
   display_name: "Carry 认知"
-  short_description: "同一认知子代理连续完成四轮认知，同级独立监控子代理在关键节点核对偏差并把关定稿"
-  default_prompt: "使用 $carry-cognition，梳理当前委托的真实目标、约束和验收标准。"
+  short_description: "主助手基于模型缺点严谨检视，单个连续子代理完成查证与分析。"
+  default_prompt: "使用 $carry-cognition，理清当前委托的真实意图、关键事实与交付边界。"
 policy:
   allow_implicit_invocation: false
