@@ -7,11 +7,14 @@ import { atomicJson, digest, inside } from './fs.mjs';
 import { memoryTarget } from './publication.mjs';
 import { createHistoryReader } from './historical-evidence.mjs';
 import { registerInvestigations, toolName } from './investigation.mjs';
+import { screeningToolName } from './screening.mjs';
+import { registerScreeningSubmission } from './screening-submission.mjs';
 
 export const inject = ['agents', 'tools', 'systemPrompt', 'sessions', 'permissionPresets', 'llm', 'subagents'];
 
 export function applyMaintenance(ctx, p) {
   let agent, controller, readOnlyTools, phase = 0, active, invalid = false, canRetryFinish = false;
+  let screeningController, canRetryScreening = false;
   const permission = () => agent.ctx.get('permissionPresets');
   let investigations;
   const currentTurn = () => !p.screening && !invalid && phase >= 1 && phase <= 3 ? active : undefined;
@@ -85,6 +88,7 @@ export function applyMaintenance(ctx, p) {
     if (exec.name === toolName) return currentTurn() ? undefined : 'Carry maintenance: no investigation stage';
     if (exec.name === 'carry_memory_read') return !p.screening && p.evidence?.length && phase >= 1 && phase <= 3 ? undefined : 'Carry maintenance: no historical evidence';
     if (exec.name === 'carry_memory_finish') return !p.screening && phase === 3 ? undefined : 'Carry maintenance: finish is only available in M3';
+    if (exec.name === screeningToolName) return p.screening && phase === 1 ? undefined : 'Carry maintenance: screening submission is not available';
     const raw = exec.name === 'glob' ? exec.arguments?.path ?? p.cwd : exec.arguments?.file_path;
     try {
       const path = physical(raw);
@@ -135,6 +139,11 @@ export function applyMaintenance(ctx, p) {
           },{when:({agent:caller})=>caller===agent&&phase>=1&&phase<=3&&!invalid});
         }
         controller = registerMemoryFinish(agent.ctx, agent, p.scope);
+      } else {
+        screeningController = registerScreeningSubmission(agent.ctx, agent, {
+          candidates: p.screeningCandidates ?? [],
+          available: () => !invalid && phase === 1,
+        });
       }
       agent.ctx.tools.guard(permitted);
       const perms = permission();
@@ -157,13 +166,16 @@ export function applyMaintenance(ctx, p) {
     try {
       c = JSON.parse(readFileSync(p.control, 'utf8'));
       const text = message.content.filter(block => block.type === 'text').map(block => block.text).join('');
-      const retry = phase === 3 && canRetryFinish && c.phase === 3 && c.attempt === 1;
+      const retry = p.screening
+        ? phase === 1 && canRetryScreening && c.phase === 1 && c.attempt === 1
+        : phase === 3 && canRetryFinish && c.phase === 3 && c.attempt === 1;
       if (active || c.runId !== p.runId || c.requestId !== p.requestId || c.sessionId !== agent.id ||
         (!retry && (c.phase !== phase + 1 || c.attempt !== 0)) || c.phase > (p.screening ? 1 : 3) || typeof c.nonce !== 'string' || c.textHash !== digest(text) ||
         permission().current(agent.session) !== p.permission) throw new Error('Invalid maintenance stage binding');
       phase = c.phase;
       if (phase === 2) { readOnlyTools?.(); readOnlyTools = undefined; }
       canRetryFinish = false;
+      canRetryScreening = false;
       active = { phase, turn, attempt: c.attempt, nonce: c.nonce, sessionId: agent.id, messageId: message.id };
       if (!retry && !p.screening) controller.enter(phase);
       trace('stage-claimed', { attempt: c.attempt });
@@ -181,6 +193,16 @@ export function applyMaintenance(ctx, p) {
       if (investigations?.count && !await ctx.sessions.flush(agent.session))
         throw Error('Maintenance investigation records not durably saved');
       const events = agent.session.snapshotEvents();
+      if (p.screening) {
+        const submission = screeningController?.result(events, settled.turn);
+        if (!submission) {
+          if (event.data.reason.kind === 'completed' && settled.attempt === 0) canRetryScreening = true;
+          await put({ ...settled, events, missingScreenSubmission: true, reason: event.data.reason });
+          return;
+        }
+        await put({ ...settled, events, screenSubmission: submission, reason: event.data.reason });
+        return;
+      }
       // A single continuation is allowed only if M3 ended normally and never
       // attempted the native finish tool. A failed or incomplete submission
       // is not eligible, and all original events remain available for review.

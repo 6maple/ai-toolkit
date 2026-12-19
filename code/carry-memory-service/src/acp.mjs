@@ -3,6 +3,7 @@ import { Readable, Writable } from 'node:stream';
 import { mkdir, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { prepareScreeningMaterials } from './screening-materials.mjs';
+import { screeningToolName } from './screening.mjs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -56,7 +57,7 @@ async function terminate(child, exit, exited) {
 }
 
 export function createDshRunner(config, { log = () => {}, fixturePatch = [] } = {}) {
-  return async function run({ scope, directory, folder, materialsPath, record, signal, screeningPrompt, history = [], sessionBase, queueRequestId }) {
+  return async function run({ scope, directory, folder, materialsPath, record, signal, screeningPrompt, screeningCandidates = [], history = [], sessionBase, queueRequestId }) {
     const home = join(directory, 'dsh-home');
     const cwd = record.workspace ?? join(directory, 'empty-workspace');
     await mkdir(home, { recursive: true });
@@ -75,7 +76,9 @@ export function createDshRunner(config, { log = () => {}, fixturePatch = [] } = 
     const sessionRoot = screeningPrompt ? undefined : join(sessionBase, runId);
     const source = record.native ? 'native' : record.kind === 'automatic' ? 'automatic' : 'manual';
     let noInvestigations = false;
-    const parameters = { runId, source, queueRequestId, requestId: record.id, scope, folder, cwd, control, receipt, diagnostics, permission: config.permission, screening: !!screeningPrompt, evidence, sourceSpecs };
+    const parameters = { runId, source, queueRequestId, requestId: record.id, scope, folder, cwd, control, receipt, diagnostics,
+      permission: config.permission, screening: !!screeningPrompt, evidence, sourceSpecs,
+      ...(screeningPrompt ? { screeningCandidates } : {}) };
     await writeFile(plugin, 'import { applyMaintenance, inject } from ' + JSON.stringify(new URL('./dsh-plugin.mjs', import.meta.url).href) +
       ';\nexport { inject };\nexport function apply(ctx) { return applyMaintenance(ctx, ' + JSON.stringify(parameters) + '); }\n', 'utf8');
     const patches = [...config.patches, ...fixturePatch];
@@ -160,13 +163,21 @@ export function createDshRunner(config, { log = () => {}, fixturePatch = [] } = 
           if (r.attempt !== attempt || r.sessionId !== currentSession || r.requestId !== record.id || r.reason?.kind !== 'completed' ||
             !Array.isArray(r.events) || !r.events.some(e => e.type === 'turn/end' && e.data.turn === r.turn)) throw new Error('Unverified native M' + phase + ' receipt');
           if (step === 3) noInvestigations = r.investigations === 0;
-          return { text: chunks.join(''), events: r.events, submission: r.submission, missingSubmission: r.missingSubmission };
+          return { text: chunks.join(''), events: r.events, submission: r.submission, missingSubmission: r.missingSubmission,
+            screenSubmission: r.screenSubmission, missingScreenSubmission: r.missingScreenSubmission };
         }
         if (screeningPrompt) {
-          const result = await sendTurn(1, screeningPrompt, 0, config.timeoutMs);
-          const selection = JSON.parse(result.text);
+          let result = await sendTurn(1, screeningPrompt, 0, config.timeoutMs);
+          if (result.missingScreenSubmission) {
+            log('Screening ended without a ' + screeningToolName + ' submission; one completion continuation');
+            result = await sendTurn(1, 'The previous turn ended without a successful ' + screeningToolName +
+              ' submission. Continue this screening task. Call ' + screeningToolName +
+              ' once with selected_conversations and skipped_conversations after reading the candidates; every entry needs a conversation_id and a non-empty reason. Do not write the selection as a final JSON answer.', 1, config.timeoutMs);
+            if (result.missingScreenSubmission) throw new Error('No screening submission after one continuation');
+          }
+          if (!result.screenSubmission) throw new Error('Missing screening submission');
           await request('session/close', { sessionId: currentSession });
-          return selection;
+          return result.screenSubmission;
         }
         const outcome = await runMemoryRounds({ investigation: true, scope, folder, materialsPath, evidenceGuidance, async send(step, text) {
           if (step === 2 || step === 3) {
@@ -230,7 +241,8 @@ export function createDshSelector(config, options = {}) {
       const folder = join(directory, 'work');
       await mkdir(folder, { mode: 0o700 });
       const screeningPrompt = await prepareScreeningMaterials(folder, candidates);
-      return await run({ directory, folder, record: { id: randomUUID() }, signal, screeningPrompt });
+      return await run({ directory, folder, record: { id: randomUUID() }, signal, screeningPrompt,
+        screeningCandidates: candidates.map(({ id, complete }) => ({ id, complete })) });
     } finally {
       await rm(directory, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
     }

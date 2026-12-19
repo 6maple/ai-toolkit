@@ -4,6 +4,7 @@
 import { join } from 'node:path';
 import { atomicText } from './fs.mjs';
 import { writeReadableMaterial } from './material-text.mjs';
+import { screeningToolName } from './screening.mjs';
 
 export async function prepareScreeningMaterials(folder, candidates) {
   const entries = [];
@@ -28,7 +29,8 @@ export async function prepareScreeningMaterials(folder, candidates) {
     'If a file starts with Carry readable material v1, each = starts an original line and + continues it without an added character. Read subsequent line windows until the relevant content is available.',
     'Read the original records at each candidate path before deciding to skip it. Take particular care with compacted history, brief confirmations, and incomplete material. Select conversations that may contain useful memory updates or whose available evidence is insufficient to rule them out. If a read is truncated, continue reading where possible; select the conversation if you cannot obtain enough evidence. Skip only when the available original records are sufficient to establish clearly low long-term value.',
     '',
-    'Return strict JSON as your final response with this shape:',
-    '{"selected_conversations":[{"conversation_id":"conv-...","reason":"reason for selecting this transcript"}],"skipped_conversations":[{"conversation_id":"conv-...","reason":"reason for skipping this transcript"}]}',
+    'Submit the screening result by calling the ' + screeningToolName + ' tool exactly once after reading the candidates.',
+    'The tool takes selected_conversations and skipped_conversations. Every entry needs conversation_id and a non-empty reason. Include every candidate you decided to select or skip; omitted candidates stay pending.',
+    'Do not write the selection as a final JSON answer; the tool call is the accepted submission.',
   ].join('\n');
 }

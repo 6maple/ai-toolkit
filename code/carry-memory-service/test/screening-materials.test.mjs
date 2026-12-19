@@ -12,7 +12,8 @@ test('selection receives original records through real file paths and explicit s
  const [c]=JSON.parse(await readFile(join(folder,'candidates.json'),'utf8')).auto_transcript_reflection_candidates;
  assert.equal(c.conversation_id,'fixture');assert.equal(c.complete,false);
  assert.deepEqual(JSON.parse(await readFile(c.path,'utf8')),records);
- assert.match(prompt,/skipped_conversations/);assert.match(prompt,/compacted history/);assert.match(prompt,/single explicit long-term user requirement/);
+  assert.match(prompt,/skipped_conversations/);assert.match(prompt,/compacted history/);assert.match(prompt,/single explicit long-term user requirement/);
+  assert.match(prompt,/carry_memory_screen/);
  assert.ok(prompt.includes(join(folder,'candidates.json')));
  assert.ok(!prompt.includes('important earlier correction'));
 });

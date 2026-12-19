@@ -30,6 +30,7 @@ test('selection rejects unknown or conflicting IDs and does not treat omission a
  assert.equal(screeningDecisions(candidates,empty).size,0);
  assert.throws(()=>screeningDecisions(candidates,{...empty,skipped_conversations:[entry('unknown')]}),/Invalid/);
  assert.throws(()=>screeningDecisions(candidates,{selected_conversations:[entry('a')],skipped_conversations:[entry('a')]}),/duplicate/);
+ assert.throws(()=>screeningDecisions(candidates,JSON.stringify(empty)),/Invalid screening response/);
  assert.equal(screeningDecisions(candidates,{...empty,skipped_conversations:[entry('b')]}).get('b').action,'select');
 });
 test('explicit skip settles without maintenance, omission stays pending, partial skip selects',async t=>{

@@ -23,7 +23,7 @@ The configuration is a DSH patch list. The worker consumes the
     memoryMaintenanceModel: deepseek-v4.1-flash
     # memoryMaintenanceCommand: D:/path/to/dsh.cmd
     # memoryMaintenancePermissionPreset: auto
-    # memoryMaintenanceTimeoutMs: 1800000
+    # memoryMaintenanceTimeoutMs: 3600000
 - id: llm-pi-ai
   config:
     providers:
@@ -38,7 +38,7 @@ put secret values in this file. The worker uses the configured DSH command (or
 The default permission preset is DSH Auto review. A denied request that
 requires human approval is cancelled in unattended operation.
 
-Each ACP prompt has a fixed 30-minute time limit by default. Screening, M1,
+Each ACP prompt has a fixed 60-minute time limit by default. Screening, M1,
 M2, M3 and any M3 continuation each get their own timer. Investigations share
 the time remaining in the calling stage. Set `memoryMaintenanceTimeoutMs`
 to override this limit in milliseconds. The worker reads the setting at startup.

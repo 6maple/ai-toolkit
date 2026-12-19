@@ -1,7 +1,9 @@
 // Selection output is untrusted. Omitted IDs are still pending, and a partial
 // conversation must not be permanently discarded on the basis of a selection.
+export const screeningToolName = 'carry_memory_screen';
+
 export function screeningDecisions(candidates, result) {
-  const value = typeof result === 'string' ? JSON.parse(result) : result;
+  const value = result;
   if (!value || !Array.isArray(value.selected_conversations) || !Array.isArray(value.skipped_conversations)) {
     throw Error('Invalid screening response');
   }
