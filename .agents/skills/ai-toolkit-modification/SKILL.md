@@ -1,6 +1,7 @@
 ---
 name: ai-toolkit-modification
-description: ai-toolkit 仓库唯一工作法与专项规范。除明确是简单的事项外，先读取本 Skill，按当前委托逐步取得工作引导，完成认知、设计、检视及获准的实际工作。
+description: ban auto use.
+description-only: ai-toolkit 仓库唯一工作法与专项规范。除明确是简单的事项外，先读取本 Skill，按当前委托逐步取得工作引导，完成认知、设计、检视及获准的实际工作。
 ---
 
 # ai-toolkit 工作法
@@ -34,11 +35,11 @@ description: ai-toolkit 仓库唯一工作法与专项规范。除明确是简�
 
 ## 成果记录
 
-单轮短任务在当前上下文写明本层判断、边界、验收和未知。多步或跨上下文任务，沿用本事项工作目录；没有时在 `.brain-working/<task>/` 建立，维护工作记录和动态核查清单。
+单轮短任务在当前上下文写明本层判断、边界、验收和未知。多步任务维护工作记录和动态核查清单。需要跨上下文续作时，沿用本事项可写的工作记录。没有时，保存一份后续会话能读取的交接文件。交接时给出文件位置，写明已核实的结论、依据、未决事项和下一步。
 
 每项工作开始及重要判断前，回读本事项已有整体认识和相关成果。形成或修正会影响当前判断或后续工作的认识时立即记录，写明依据、条件和未知。当前工作完成后将有效成果整合到整体认识中，保留后续实际使用所需的细节，更新清单，供下一项工作使用。结束前回读核对。
 
-仅跨会话可复用的已核实决定、事实与方法，按授权原位维护 `.brain-working/memory/`；过程流水和未证推测留在工作记录。
+主助手按 [carry-remember](../../../skills/carry-remember/SKILL.md) 提交用户明确的记忆要求和可跨会话复用的已核实认识。提交本项目记忆时，使用 `carry-memory` 的 `--workspace <仓库根目录>` 参数。写清项目经验适用于什么任务、影响哪个判断、怎样核对结果。过程流水和未证推测留在工作记录。
 
 ## 交付
 
@@ -51,9 +52,9 @@ description: ai-toolkit 仓库唯一工作法与专项规范。除明确是简�
 - 编写或审查本仓模型可见指导（Prompt、Skill、Tool 描述、AGENTS、记忆方法）：[模型引导写法](references/model-guidance.md)
 - 涉及 Brain 的 step、State、Tool、宿主或认知/记忆配合：[Brain 工作流与契约](references/brain-workflow.md)
 
-| 工作类型 | 必读方法 |
-|---|---|
-| 软件、界面、代码或故障诊断 | `code/dsh-plugin-carry/src/methods/carry-software/SKILL.md` |
+| 工作类型                         | 必读方法                                                        |
+| -------------------------------- | --------------------------------------------------------------- |
+| 软件、界面、代码或故障诊断       | `code/dsh-plugin-carry/src/methods/carry-software/SKILL.md`     |
 | Agent 职责、Context、Tool 或协作 | `code/dsh-plugin-carry/src/methods/carry-agent-design/SKILL.md` |
-| Prompt、AGENTS、Skill 或规则 | `code/dsh-plugin-carry/src/methods/carry-instructions/SKILL.md` |
-| 独立正式报告或完整分析汇报 | `code/dsh-plugin-carry/src/methods/carry-report/SKILL.md` |
+| Prompt、AGENTS、Skill 或规则     | `code/dsh-plugin-carry/src/methods/carry-instructions/SKILL.md` |
+| 独立正式报告或完整分析汇报       | `code/dsh-plugin-carry/src/methods/carry-report/SKILL.md`       |
