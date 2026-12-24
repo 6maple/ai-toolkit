@@ -9,7 +9,10 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "start:pm2": "node ./scripts/start-pm2.mjs",
+    "restart:pm2": "node ./scripts/start-pm2.mjs restart",
+    "stop:pm2": "node ./scripts/start-pm2.mjs stop"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.29.0",

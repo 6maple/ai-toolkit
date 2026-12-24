@@ -74,6 +74,39 @@ https://<your-machine>.<tailnet>.ts.net/local-shell-mcp
 
 只支持回环监听（`127.0.0.1` 或 `::1`）。公网暴露由 Tailscale Funnel 完成。
 
+## 常驻运行（PM2）
+
+参考 `mcp-for-chatgpt-web-tunnel` 的 PM2 方式，由全局安装的 PM2 托管本服务（PM2 不是项目依赖）：
+
+```powershell
+npm install --global pm2   # 如果本机还没有 pm2
+```
+
+先在 `code/local-shell-mcp` 创建 `.env.local`（已由本目录 `.gitignore` 忽略），例如：
+
+```dotenv
+LOCAL_SHELL_MCP_PUBLIC_BASE_URL=https://<your-machine>.<tailnet>.ts.net
+# 可选：
+# LOCAL_SHELL_MCP_PUBLIC_PATH=/local-shell-mcp
+# LOCAL_SHELL_MCP_PORT=38475
+# LOCAL_SHELL_MCP_TAILSCALE=C:\Program Files\Tailscale\tailscale.exe
+# LOCAL_SHELL_MCP_SYNC_WAIT_MS=45000
+# LOCAL_SHELL_MCP_DEBUG=1
+```
+
+常用命令（在 `code/local-shell-mcp` 下）：
+
+```powershell
+pnpm start:pm2     # 启动并托管；已在运行则保持不动
+pnpm restart:pm2   # 修改 .env.local 后重新加载
+pnpm stop:pm2      # 停止并移除 PM2 记录
+pm2 logs local-shell-mcp
+```
+
+启动脚本会自动检查并配置 `pm2-logrotate`（单文件超过 10MB 或每天轮转，保留最近 7 份并压缩；首次安装需要访问 npm registry）。日志文件在 `logs/local-shell-mcp.out.log` 与 `logs/local-shell-mcp.err.log`（日志会包含启动时打印的本机批准码，不要外传）。PM2 托管的服务在关闭终端后继续运行；电脑重启后默认不会自动启动，需要重新执行 `pnpm start:pm2`。OAuth 状态保存在 `<state-dir>`，服务重启不需要重新授权。
+
+正在手工运行时不要同时用 PM2 启动（端口会冲突）；切换前先停掉手工进程。
+
 ## 连接 Gemini
 
 1. 在 Gemini 的自定义应用中新增一个连接器。
@@ -116,6 +149,7 @@ https://<your-machine>.<tailnet>.ts.net/local-shell-mcp
 ## 停止与清理
 
 - 前台运行时按 Ctrl+C；服务会终止本机任务并停掉由它启动的 Funnel 子进程。
+- 用 PM2 托管时：`pnpm stop:pm2` 停止并移除 PM2 记录。
 - 确认 Funnel 是否还有残留：`tailscale funnel status`。只有在确认该映射确实属于本服务、且没有其他 Serve/Funnel 配置时，才执行 `tailscale funnel reset`。
 - Tailscale 会在 Funnel 活跃的节点上显示 `funnel-ingress-node`（`tag:ingress`）条目；这是 Funnel 的中继节点，不是本服务创建的机器。它们随 Funnel 关闭/映射移除而消失，可通过 `tailscale status --json` 核对。
 - 停止服务后可从 Gemini 中删除自定义连接。
