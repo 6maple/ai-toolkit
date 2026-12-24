@@ -1,0 +1,129 @@
+# local-shell-mcp
+
+为 Windows 官方 Gemini 桌面端提供的本机 Shell MCP 服务：Gemini 经公网 HTTPS 调用本机 PowerShell，并在本机管理长任务。它是个人使用的自定义 MCP 应用，不是要发布到 Google Connected Apps 目录的通用连接器。
+
+## 组成
+
+```text
+Gemini desktop
+  └─ HTTPS / OAuth 2.1
+       └─ https://<host>/local-shell-mcp
+            └─ Tailscale Funnel
+                 └─ 127.0.0.1:38475
+                      ├─ MCP endpoint  /local-shell-mcp
+                      ├─ OAuth metadata / authorize / token / register
+                      └─ PowerShell jobs
+```
+
+- 运行时是一个可直接执行的 `.mjs` 文件（`local-shell-mcp.mjs`），不需要 `node_modules`。
+- 构建期使用官方 `@modelcontextprotocol/sdk`、`zod` 和 `esbuild`。
+- MCP 使用无状态 Streamable HTTP、JSON 响应；`GET` 返回 405，符合 Gemini 的接入要求。
+- OAuth 2.1 使用授权码流程、动态客户端注册、PKCE S256（客户端提交 `code_challenge` 时校验）和本机批准码；只接受 Google 的 OAuth 回调域名与本机回环回调。批准页由本服务直接提供。
+- DCR 按客户端请求的 `token_endpoint_auth_method` 处理（`none`、`client_secret_post`、`client_secret_basic`，省略时用 `client_secret_post`）；请求需要密钥的方法时生成并在注册响应中返回 `client_secret`。允许 Gemini 的六个 Google 回调 URI（`oauth-redirect*.googleusercontent.com` 的 `/r/` 与 `/a/`）。
+- OAuth 设计参考了 [gemini-hands](https://github.com/luckfu/gemini-hands) 中已经与 Gemini 配合过的流程；MCP 协议由官方 SDK 承担。
+
+## 环境
+
+- Windows 11
+- Node.js 24+
+- PowerShell 7（默认 `C:\Program Files\PowerShell\7\pwsh.exe`，找不到时退回 `powershell.exe`）
+- Tailscale 在线，且 tailnet 已启用 Funnel / HTTPS 证书
+
+## 构建
+
+在 `code/local-shell-mcp` 目录：
+
+```powershell
+pnpm install
+pnpm build
+pnpm test
+```
+
+产物为同目录下的 `local-shell-mcp.mjs`。运行时只需要 Node 和这一个文件。
+
+## 启动
+
+```powershell
+node .\local-shell-mcp.mjs `
+  --public-base-url https://<your-machine>.<tailnet>.ts.net `
+  --funnel `
+  --tailscale "C:\Program Files\Tailscale\tailscale.exe"
+```
+
+默认监听 `127.0.0.1:38475`，默认公网路径为 `/local-shell-mcp`，即：
+
+```text
+https://<your-machine>.<tailnet>.ts.net/local-shell-mcp
+```
+
+启动后会打印公网 URL、本机批准码以及批准码文件位置。`--funnel` 会让本服务启动一个前台 `tailscale funnel --https=443 http://127.0.0.1:38475` 子进程；本服务退出时一并停止它。给出的公网 URL 应在启动完成后才配置到 Gemini。
+
+常用参数：
+
+| 参数 | 默认 | 含义 |
+|---|---|---|
+| `--public-base-url` | 必填 | OAuth 元数据中的公开 origin，如 `https://host.ts.net` |
+| `--public-host` | — | `--public-base-url` 的简写，自动加 `https://` |
+| `--public-path` | `/local-shell-mcp` | MCP 公网路径 |
+| `--port` | `38475` | 本机回环端口 |
+| `--state-dir` | `%LOCALAPPDATA%\local-shell-mcp` | OAuth 状态、批准码、审计日志目录 |
+| `--sync-wait-ms` | `45000` | `wsh` / `wjob(wait)` 每次最多等待多久 |
+| `--funnel` | 关 | 由本服务起停 Tailscale Funnel 子进程 |
+| `--tailscale` | 常见安装路径或 PATH | Tailscale 可执行文件 |
+| `--debug` | 关 | 向 stderr 输出请求与协议调试信息（不含令牌和批准码） |
+
+只支持回环监听（`127.0.0.1` 或 `::1`）。公网暴露由 Tailscale Funnel 完成。
+
+## 连接 Gemini
+
+1. 在 Gemini 的自定义应用中新增一个连接器。
+2. MCP 服务器 URL 填 `https://host/local-shell-mcp`。
+3. 客户端 ID / 客户端密钥留空，让 Gemini 走动态客户端注册。
+4. 浏览器会打开本服务的批准页；输入启动时显示的本机批准码并确认。
+5. 回到 Gemini，确认连接成功、可用工具出现 `wsh`、`wjob`、`wstop`。
+6. 在对话中调用工具。当前 Gemini 对自定义应用通常需要 `@<你的连接器名>` 或提及连接器；如果 Chat 模式无法选中，可切到 Task 模式。
+
+批准码保存在 `<state-dir>/owner.txt`，只在本机可见。不要在对话里或公开渠道泄露它。删除 `<state-dir>/state.json` 可让所有已发放的客户端和令牌失效（下次 Gemini 需要重新授权；批准码保留）。
+
+## 工具
+
+| 工具 | 角色 | 注解 |
+|---|---|---|
+| `wsh` | 执行 PowerShell 命令，返回状态、退出码、标准输出/错误、时长；超过等待窗口则返回任务 id | `destructiveHint=true`、`openWorldHint=true` |
+| `wjob` | 不传 `id` 时列出最近任务；传 `id` 查状态/输出；`wait: true` 再等待一个窗口 | `readOnlyHint=true` |
+| `wstop` | 终止任务及其子进程树 | `destructiveHint=true` |
+
+共同行为：
+
+- 命令以当前登录用户身份运行，不提权；`stdin` 关闭，所以不支持交互式输入。
+- `cwd` 省略时以用户主目录为工作目录（可用 `LOCAL_SHELL_MCP_CWD` 覆盖默认值）；相对路径相对主目录解析。
+- 单条命令最长 16000 字符；同时最多 4 个运行中的任务，最多保留 32 个任务记录。
+- 每个输出流最多保留最后 256K 字符；工具结果最多返回约 32K 字符，并标记是否截断。超长输出请在命令里先过滤。
+- 已完成任务的记录保留 30 分钟；服务进程退出时全部任务结束。
+- 审计日志写入 `<state-dir>/audit.jsonl`（命令、任务、退出码、时长、输出字节数；不写输出正文）。5MB 轮换一次。
+- 退出码由 PowerShell 进程决定：显式 `exit N` 或终止性错误能反映在 `exit_code`；非终止性的 cmdlet 错误可能仍以退出码 0 返回，需要看 `stderr`。
+
+## 安全边界
+
+- 这是远程执行任意命令的能力。连接后，获得令牌的 Gemini 客户端可以以你的用户权限运行本机命令。
+- 服务依赖 OAuth + 本机批准码；未授权请求在 `/local-shell-mcp` 上返回 401 并引导 OAuth。不要把他人的 OAuth 地址当作自己的来批准。
+- `wsh` 标记为破坏性/开放环境工具，Gemini 应在调用前提示确认；批准页只解决“是否允许这个连接”，不替代每次命令的确认。
+- 没有管理员提权、UAC 绕过、沙箱、文件白名单或交互式终端。需要管理员权限的命令会失败。
+- 没有本地 GUI 的逐命令审批；如果这个边界不够，应在当前基础上加本地确认，而不是关闭 OAuth。
+- 没有 `POST /revoke`；清理连接可停服务后删除 `state.json`。
+- 不写开机自启或 Windows 服务；由使用者自行决定何时启动和停止。
+
+## 停止与清理
+
+- 前台运行时按 Ctrl+C；服务会终止本机任务并停掉由它启动的 Funnel 子进程。
+- 确认 Funnel 是否还有残留：`tailscale funnel status`。只有在确认该映射确实属于本服务、且没有其他 Serve/Funnel 配置时，才执行 `tailscale funnel reset`。
+- Tailscale 会在 Funnel 活跃的节点上显示 `funnel-ingress-node`（`tag:ingress`）条目；这是 Funnel 的中继节点，不是本服务创建的机器。它们随 Funnel 关闭/映射移除而消失，可通过 `tailscale status --json` 核对。
+- 停止服务后可从 Gemini 中删除自定义连接。
+
+## 开发与测试
+
+```powershell
+pnpm test
+```
+
+`test/integration.test.mjs` 启动临时本地服务，验证：OAuth 元数据、DCR 回调白名单、PKCE、Basic / `client_secret_post` / public client 三种令牌请求、刷新令牌、MCP initialize/tools/list/tools/call、`wsh` 正常退出/非零退出/cwd、长任务轮询、`wstop`、输出上限和审计日志。该测试不连接真实 Gemini。

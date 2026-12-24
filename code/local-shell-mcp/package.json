@@ -1,0 +1,21 @@
+{
+  "name": "local-shell-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Windows PowerShell MCP server for Gemini desktop",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.29.0",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}
