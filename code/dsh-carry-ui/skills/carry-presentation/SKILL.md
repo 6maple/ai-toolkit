@@ -28,10 +28,10 @@ description: "面向用户清楚地表达信息，帮助用户理解概念和机
 
 读取 [Carry UI 组件库](references/carry-ui.md)。优先使用其中提供的组件呈现信息。查阅所用组件的文档。
 
-将组件写在语言标识为 dsh-carry-ui 的 Markdown 代码块中：
+将组件写在语言标识为 dsh-carry-ui 的 Markdown 代码块中，不要写 `<dsh-carry-ui>` 标签：
 
 ```dsh-carry-ui
-<!-- 组件内容 -->
+<dsh-carry-answer>...</dsh-carry-answer>
 ```
 
 根据内容选择呈现形式。当图形比文字更容易让人理解时，使用图形呈现。每项事实只呈现一次，包括文字和图形中的事实。普通段落、列表和表格也可直接使用。不能用图形位置、箭头或状态标记暗示没有依据的顺序、因果或结论。
