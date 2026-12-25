@@ -89,17 +89,17 @@ test('宿主提供原生会话查询工具时不重复注册 Carry 历史工具'
     systemPrompt: { getContextOrder: () => 0, context: value => contexts.push(value) },
     tools: { get: (name, scope) => { scopes.push([name, scope]); return {}; }, register: () => assert.fail('不应注册重复工具') },
   };
-  registerCognitionHistory(ctx, { origin: { id: 'assistant', events: () => [] }, commandSeq: 0, commandId: 'current' }, true, undefined, undefined, worker);
+  registerCognitionHistory(ctx, { origin: { id: 'assistant', events: () => [] }, commandSeq: 0, commandId: 'current' }, true, undefined, worker);
   assert.deepEqual(scopes, [['session_event_read', worker], ['session_event_search', worker]]);
   assert.match(contexts[0].text, /原助手会话 ID：assistant/);
   assert.match(contexts[0].text, /本次委托 ID：current/);
 });
 
-test('认知确认没有正文时不创建执行会话', async () => {
+test('工作交付没有正文时抛出明确错误', async () => {
   const roles = [];
   await assert.rejects(runWorkflow('原话', async role => {
     roles.push(role);
     return { send: async () => undefined };
-  }), /认知确认未提供委托正文/);
-  assert.deepEqual(roles, ['cognition']);
+  }), /工作交付未提供正文/);
+  assert.deepEqual(roles, ['worker', 'reviewer']);
 });

@@ -23,7 +23,8 @@ export interface CommandIdentity {
   relatedTo?: string;
   sourceCallId?: string;
   attachments?: readonly ContentBlock[];
-  taskIds?: Readonly<Record<'cognition' | 'execution', SessionId>>;
+  taskIds?: Readonly<Record<'worker' | 'reviewer', SessionId>>;
+  reusedWorker?: boolean;
 }
 
 export interface CarryCommand extends CommandIdentity {

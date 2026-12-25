@@ -1,4 +1,5 @@
-import { pluginRecordOf, type Session, type SessionEvent } from '@deepseek-ai/dsh-session';
+import type { Session, SessionEvent } from '@deepseek-ai/dsh-session';
+import { pluginRecordOf } from '@deepseek-ai/dsh-session-store';
 
 export function hasCarryWorkMarker(events:readonly SessionEvent[]):boolean {
   return events.some(event=>{

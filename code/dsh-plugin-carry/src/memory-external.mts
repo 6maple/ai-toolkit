@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
-import { pluginRecordOf } from '@deepseek-ai/dsh-session';
+import { pluginRecordOf } from '@deepseek-ai/dsh-session-store';
 import { createNativeExplicitIngress } from './memory-native-submission.mts';
 import { isOriginalAssistant } from './work-role.mts';
 import type { CarryLogWriter } from './carry-view.mts';

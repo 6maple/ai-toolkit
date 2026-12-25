@@ -14,8 +14,8 @@ Carry 是 DSH 插件，通过程序组织模型的实际工作，帮助模型发
 - **根设计**：涉及 Carry 设计、审查及相关机制调整时，按根 `AGENTS.md` 指向的 `doc/base/README.md` 恢复共同根设计及相关研究。当前上下文已取得完整且未变化的正文时直接使用。特别注意共同 Base 02 第3、5、7、10节。
 - **当前整体设计**：涉及整体设计、实施审核或影响上层设计和计划的局部工作时，对照当前工作记录读取完整的有效整体设计及后续有效修订。
 - **产品与实现**：涉及实现及技术判断时，读取 `code/dsh-plugin-carry/README.md`，核对 `code/dsh-plugin-carry/src/`、`code/dsh-plugin-carry/test/` 中相关源码及测试。
-- **提示词与真实工作面核查**：涉及 Carry 提示词、工具权限、上下文装配或 Skill 触发调整前，先核对 `doc/research/model-capabilities-and-limitations.md` 缺点基线。按项目记忆索引读取 `carry-wire-surface.md` 与 `prompt-writing-practices.md`，核对适用版本。有运行日志时，用 `code/dsh-plugin-carry/scripts/inspect-messages.mjs` 还原模型实际收到的内容。
-- **提示词送审**：修订 Carry 提示词、工具说明或阶段交接文字时，以用户提供的草稿或最近审定的正文为底稿。结合该阶段实际收到的输入、需要作出的判断和下游用途，提出有具体理由的改动。送审时给出可直接通读的完整拟稿，改动理由另列在审阅说明中。
+- **提示词与真实工作面核查**：涉及 Carry 提示词、工具权限、上下文装配或 Skill 触发调整前，先核对 `doc/research/model-capabilities-and-limitations.md` 缺点基线与 `doc/research/carry-cognition-prompt-design.md` 设计账本（明确哪些由提示词管、哪些由插件程序硬控制）。按项目记忆索引读取 `carry-wire-surface.md` 与 `prompt-writing-practices.md`，核对适用版本。有运行日志时，用 `code/dsh-plugin-carry/scripts/inspect-messages.mjs` 还原模型实际收到的内容。
+- **提示词送审与账本同步**：修订 Carry 提示词、工具说明或阶段交接文字时，以用户提供的草稿或最近审定的正文为底稿。结合该阶段实际收到的输入、需要作出的判断和下游用途，提出有具体理由的改动；改动定稿、日志暴露新问题或规则迁入程序硬控制后，同步原地更新 `doc/research/carry-cognition-prompt-design.md`。送审时给出可直接通读的完整拟稿，改动理由另列在审阅说明中。
 
 ## 工作与记录维护
 

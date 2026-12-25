@@ -1,6 +1,7 @@
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { Context } from '@deepseek-ai/cordis';
-import { pluginRecordOf,type SessionEvent } from '@deepseek-ai/dsh-session';
+import type { SessionEvent } from '@deepseek-ai/dsh-session';
+import { pluginRecordOf } from '@deepseek-ai/dsh-session-store';
 import type { MemoryBatch,MemorySource } from './memory-materials.mts';
 
 /** Only the actual sources and cutoffs chosen by the host may be read. */
@@ -29,8 +30,7 @@ export function isWorkEvent(event:SessionEvent){
 /** Reuse native query for sources it can actually reach. Only expose missing
  * source reads on the maintenance agent, never on the original/work agent. */
 export function registerMemoryEvidence(ctx:Context,agent:Agent,batch:MemoryBatch,sources:readonly MemorySource[],phase:()=>number,signal:AbortSignal){
-  // executable() excludes unavailable, conditional and restricted definitions.
-  const native=!!ctx.tools.executable?.('session_event_read',agent);
+  const native=!!ctx.tools.get?.('session_event_read',agent);
   const cwd=agent.session.header.cwd;
   const missing=evidenceRanges(batch,sources).filter(({source})=>!native||cwd===undefined||source.cwd!==cwd);
   if(!missing.length)return {dispose:()=>{},guidance:''};
@@ -64,7 +64,7 @@ export function registerMemoryEvidence(ctx:Context,agent:Agent,batch:MemoryBatch
       const next=end<raw.length?'；下一偏移 '+end:'；已读到该事件末尾';
       return {text:'会话 '+args.sessionId+' · 事件 '+seq+' · 正文 '+offset+'–'+end+' / '+raw.length+next+'\n'+raw.slice(offset,end)};
     },
-  },{when});
+  });
   return {dispose(){active=false;off();},guidance:'以下材料来源无法使用原生会话查询直接回查，请使用 carry_memory_read 按实际事件位置读取：\n'+
     missing.map(({source,beforeSeq})=>source.id+'（事件 '+source.inheritedEventCount+' 至 '+(beforeSeq-1)+'）').join('\n')+
     '\n其余来源使用原生 session_event_read。未能取得必要证据时保留具体缺口，不能据此推定事实。'};

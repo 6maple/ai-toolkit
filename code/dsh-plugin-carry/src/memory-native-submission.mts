@@ -2,7 +2,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { Context } from '@deepseek-ai/cordis';
 import type { SessionEvent } from '@deepseek-ai/dsh-session';
 import { isWorkEvent } from './memory-evidence.mts';
-import { pluginRecordOf } from '@deepseek-ai/dsh-session';
+import { pluginRecordOf } from '@deepseek-ai/dsh-session-store';
 import { buildMemoryBatch } from './memory-materials.mts';
 import { memorySourceText } from './memory-maintenance.mts';
 import { isOriginalAssistant } from './work-role.mts';

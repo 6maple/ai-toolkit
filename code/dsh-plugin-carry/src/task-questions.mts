@@ -15,8 +15,8 @@ export function registerTaskQuestion(ctx:Context,agent:Agent,command:CarryComman
   try{
   const dispose=ctx.tools.register({
     name:'carry_ask_user',
-    description:'确实需要用户提供无法自行查明的信息、作出重要决定或给予额外业务授权时，提交具体问题给原助手。写清必要背景、影响、建议及依据。先查已有问题，避免重复提问。提交后继续能独立完成的工作。认知确认或计划自检前必须取得答复才能可靠交接的事项，blocksHandoff 保持默认 true；已经确认不影响下一阶段时设为 false。依赖答复的工作等待真实答复，提交成功不代表已获用户同意。',
-    parameters:{type:'object',properties:{question:{type:'string',description:'给用户看的完整问题，包括必要背景、影响及建议。'},blocksHandoff:{type:'boolean',description:'该问题是否阻塞认知确认或计划自检的交接。默认 true；明确可以先开展下一阶段独立工作时设 false。'}},required:['question'],additionalProperties:false},
+    description:'确实需要用户提供无法自行查明的信息、作出重要决定或给予额外业务授权时，提交具体问题给原助手。写清必要背景、影响、建议及依据。先查已有问题，避免重复提问。提交后继续能独立完成的工作。交接或交付前必须取得答复才能可靠推进的事项，blocksHandoff 保持默认 true；已经确认不影响当前推进时设为 false。依赖答复的工作等待真实答复，提交成功不代表已获用户同意。',
+    parameters:{type:'object',properties:{question:{type:'string',description:'给用户看的完整问题，包括必要背景、影响及建议。'},blocksHandoff:{type:'boolean',description:'该问题是否阻塞当前交接或交付。默认 true；明确可以先继续独立工作时设 false。'}},required:['question'],additionalProperties:false},
     output:{schema:{type:'object',properties:{text:{type:'string'}},required:['text']},render(_args,value){
       if(value&&typeof value==='object'&&'text' in value&&typeof value.text==='string')return [{type:'text',text:value.text}];
       throw new Error('缺少实际提问回执');
@@ -40,7 +40,7 @@ export function registerTaskQuestion(ctx:Context,agent:Agent,command:CarryComman
       if(!await flush())throw new Error('问题尚未确认保存');
       return {text:'问题 '+id+' 已保存到原助手。等待真实用户答复；继续不依赖答复的工作，不能据此执行需要用户决定或授权的操作。'};
     },
-  },{when});
+  });
   return ()=>{dispose();lift?.();};
   }catch(error){lift?.();throw error;}
 }

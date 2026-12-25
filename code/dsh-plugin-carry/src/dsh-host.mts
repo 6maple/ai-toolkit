@@ -2,13 +2,13 @@ import { randomUUID } from 'node:crypto';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent';
 import type { ContentBlock, createUserMessage as createDshUserMessage } from '@deepseek-ai/dsh-llm';
-import type { Session, SessionId } from '@deepseek-ai/dsh-session';
+import { buildForkSeed, SessionLogOffset, type Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session';
 import type {} from '@deepseek-ai/dsh-session-persistence';
 import { isAbsolute, relative, sep, join } from 'node:path';
 import type {} from '@deepseek-ai/dsh-sandbox-policy';
 import {
   appendDelegatedPolicyOverrides, applyChildComposition, captureDelegatedPolicyOverrides,
-  childSessionMeta, resolveChildAgentOptions, resolveChildDepth, SUBAGENT_DESCRIPTOR_VERSION,
+  resolveChildAgentOptions, resolveChildDepth, SUBAGENT_DESCRIPTOR_VERSION,
 } from '@deepseek-ai/dsh-subagent';
 import type { openRunStore } from './store.mts';
 import type { openJournal } from './run-control.mts';
@@ -16,24 +16,24 @@ import type { CarryCommand, EnqueueStep, ObservedTurn, Receipt, StepValue } from
 import type { TaskRole } from './workflow.mts';
 import { isCarryWorkSession } from './work-role.mts';
 import type { CarryTrace } from './diagnostics.mts';
-import { registerCognitionHistory } from './carry-history.mts';
 import { registerCarryTasks } from './carry-tasks.mts';
 import { currentCorrections,correctionBlocks } from './corrections.mts';
 import { registerTaskRemember,type MemoryActions } from './task-memory.mts';
 import { registerTaskQuestion } from './task-questions.mts';
 import { DecisionWait,handoffQuestions } from './questions.mts';
 import { bindCommand } from './command.mts';
-import { loadCarryMemory, resolveMemoryScope } from './memory-store.mts';
-import { registerWorkMethods } from './work-methods.mts';
+import { loadCarryMemory, memoryContext, readMemoryCores, resolveMemoryScope } from './memory-store.mts';
+import { registerWorkMethods, userFacingExpression } from './work-methods.mts';
+import { createSessionContextTracker, hashMemoryCores } from './context-state.mts';
 import type { CommandId } from '@deepseek-ai/dsh-commands';
 import type { SessionSeq } from '@deepseek-ai/dsh-session';
 import { publishCarryView, readCarryEntries, taskTitle, type CarryLogWriter, type Entry } from './carry-view.mts';
 import { findRecordedReceipt, readTurnResult } from './runtime.mts';
-import { isOrdinaryWorkInput,monitorStageTree,readSavedStage,readStageResult,settleStage } from './stage-settlement.mts';
+import { isOrdinaryWorkInput,monitorStageTree,ownSessionEvents,readSavedStage,readStageResult,settleStage } from './stage-settlement.mts';
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
-    'carry-step': { kind: 'carry-step'; step?: number; correctionSeq?:number };
+    'carry-step': { kind: 'carry-step'; step?: number; commandId?: string; correctionSeq?: number };
   }
 }
 
@@ -47,6 +47,97 @@ export function restrictWorkflowScope(agent: Agent) {
     });
   }
 }
+
+/** CC-05: 在 worker 自身 scope 内以不可调用同名条目屏蔽已被插件接管的磁盘 Skill（含已由 userFacingExpression 注入的 carry-presentation）。 */
+export const SHADOWED_WORKER_SKILLS = ['carry-cognition', 'carry-remember', 'carry-presentation'] as const;
+
+type ScopedSkillRegistry = {
+  register(skill: {
+    name: string;
+    description: string;
+    content: string;
+    source: 'bundled';
+    invocation: { modelInvocable: false; userInvocable: false };
+  }): () => void;
+};
+
+export function shadowWorkerSkills(childCtx: Context, names: readonly string[] = SHADOWED_WORKER_SKILLS) {
+  const registry = childCtx.get('skills') as ScopedSkillRegistry | undefined;
+  if (!registry) return;
+  for (const name of names) {
+    registry.register({
+      name,
+      description: 'Disabled inside Carry worker sessions.',
+      content: '',
+      source: 'bundled',
+      invocation: { modelInvocable: false, userInvocable: false },
+    });
+  }
+}
+
+/** CC-05: 屏蔽 worker 递归调用 carry-cognition Skill，保留普通文件只读与其他 Skill。 */
+export function guardWorkerSkill(execution: { name: string; arguments?: unknown }): string | undefined {
+  if (execution.name !== 'skill') return undefined;
+  const raw = typeof execution.arguments === 'string'
+    ? execution.arguments
+    : JSON.stringify(execution.arguments ?? '');
+  if (/\bcarry-cognition\b/i.test(raw)) {
+    return '当前已在 Carry 认知工作流中，禁止在 worker 会话内递归调用 carry-cognition。请直接继续本阶段工作，或按需使用普通文件只读工具与其他专业方法。';
+  }
+  return undefined;
+}
+
+/** 直接按 CreateAgentOptions.meta 公开契约构造子会话头，不依赖 dsh-subagent 内部 childSessionMeta。 */
+export function buildChildSessionMeta({
+  parentHeader,
+  composedPreset,
+  delegationDepth,
+  isSeeded,
+  omitOrigin,
+}: {
+  parentHeader: { readonly id: SessionId; readonly cwd?: string; readonly agentPreset?: unknown };
+  composedPreset?: unknown;
+  delegationDepth: number;
+  isSeeded: boolean;
+  omitOrigin: boolean;
+}) {
+  let agentPreset: string | undefined;
+  for (const candidate of [composedPreset, parentHeader.agentPreset]) {
+    if (typeof candidate === 'string' && candidate.length > 0) {
+      agentPreset = candidate;
+      break;
+    }
+    if (candidate !== null && typeof candidate === 'object') {
+      const record = candidate as { id?: unknown; name?: unknown };
+      if (typeof record.id === 'string' && record.id.length > 0) { agentPreset = record.id; break; }
+      if (typeof record.name === 'string' && record.name.length > 0) { agentPreset = record.name; break; }
+    }
+  }
+  return {
+    ...(parentHeader.cwd !== undefined ? { cwd: parentHeader.cwd } : {}),
+    parentSession: parentHeader.id,
+    isSeeded,
+    delegationDepth,
+    ...(agentPreset !== undefined ? { agentPreset } : {}),
+    ...(!omitOrigin ? { origin: 'subagent' as const } : {}),
+  };
+}
+
+/** 为 worker 与 reviewer 构造对称的 DSH 原生 fork seed（继承 commandSeq 之前的完整父会话前缀）。 */
+export function buildChildForkSeed(events: readonly SessionEvent[], commandSeq: number) {
+  const boundary = commandSeq - 1;
+  if (boundary < 0 || boundary >= events.length) return undefined;
+  const boundaryEvent = events[boundary];
+  if (events[0]?.seq !== 0 || !boundaryEvent || boundaryEvent.seq !== boundary) return undefined;
+  try {
+    const seed = buildForkSeed(events, boundaryEvent.seq);
+    return { seed, inheritedEventCount: SessionLogOffset(boundary + 1) };
+  } catch {
+    return undefined;
+  }
+}
+
+export const buildWorkerForkSeed = buildChildForkSeed;
 
 export function createDshHost(ctx: Context, { store, createUserMessage, journal, writeRecord, readEntries, memoryRoot, memoryActions, trace }: {
   store: ReturnType<typeof openRunStore>;
@@ -63,7 +154,14 @@ export function createDshHost(ctx: Context, { store, createUserMessage, journal,
   const claims = new Map<string, number>();
   const discarded = new Set<string>();
   const stageRoots = new Set<SessionId>();
+  const contextState = createSessionContextTracker();
   const keyOf = (childId: SessionId, messageId: Receipt['messageId']) => JSON.stringify([childId, messageId]);
+  const effectiveCwdOf = (agent: Agent, fallback: string | null | undefined) =>
+    agent.ctx.get('workingDirectory')?.get(agent.session) ?? fallback ?? '';
+
+  function observeSessionEvent(session: Session, event: SessionEvent) {
+    contextState.observeEvent(session, event);
+  }
 
   function observeClaim({ agent, message, turn }: { agent: Agent; message: { id: Receipt['messageId'] }; turn: number }) {
     if (!stageRoots.has(agent.id)&&(resumed.has(agent.id) || journal?.byChild(agent.id) || store.loadByChild(agent.id))) claims.set(keyOf(agent.id, message.id), turn);
@@ -140,25 +238,48 @@ export function createDshHost(ctx: Context, { store, createUserMessage, journal,
     // 读取 DSH 的原生委派权限，旧工作流仍沿用已保存的权限规则。
     const policy = captureDelegatedPolicyOverrides(owner);
     const cwd = task && owner.ctx.get('workingDirectory')?.get(owner.session);
+    // worker 与 reviewer 均通过 DSH 原生 fork seed 继承父会话完整历史，保持视野对称、避免手工截断。
+    const childFork = task
+      ? buildChildForkSeed(creator.session.snapshotEvents(), task.command.commandSeq)
+      : undefined;
     // 调用 DSH 工厂建立独立会话。这一步创建 Agent 和日志，未提交模型消息。
     const handle = await ctx.agents.create({
       sessionId: childId,
-      // 以直接父会话生成工作目录、父子关系和深度等会话头，且不复制父聊天历史。
-      meta: task ? { ...childSessionMeta(creator, depth, false), origin: undefined } : childSessionMeta(creator, depth, false),
+      // 按公开字段显式构造子会话头，避免受 dsh-subagent 内部 childSessionMeta 跨版本签名漂移影响。
+      meta: buildChildSessionMeta({
+        parentHeader: creator.session.header,
+        composedPreset: task?.role === 'reviewer' ? undefined : creator.ctx.get('agentPresets')?.composedPreset(creator.ctx),
+        delegationDepth: depth,
+        isSeeded: Boolean(childFork),
+        omitOrigin: Boolean(task),
+      }),
       // 按 DSH 的继承规则取得子会话使用的模型和其他 Agent 选项。
       agentOptions: resolveChildAgentOptions(creator, undefined, depth),
+      ...(childFork ? { seed: childFork.seed, inheritedEventCount: childFork.inheritedEventCount } : {}),
       signal,
       async setup(childCtx, agent) {
-        // 挂载父 Agent 的预设和上下文配置。
-        if(task)childCtx.get('agentPresets')?.composeFrom(childCtx,creator.ctx);
-        else await applyChildComposition(childCtx, creator, {});
-        appendDelegatedPolicyOverrides(agent.session, task ? policy : { ...policy, sandboxMode: 'read-only' });
+        // worker 挂载父 Agent 的预设和工具；reviewer 为纯文本只读，跳过 composeFrom 以免注入工具/技能噪声。
+        if (task) {
+          if (task.role !== 'reviewer') await childCtx.get('agentPresets')?.composeFrom(childCtx, creator.ctx);
+        } else {
+          await applyChildComposition(childCtx, creator, {});
+        }
+        // worker 继承原聊天常规读写权限（不设只读→可写动态切换）；reviewer 与旧流程强制只读（CC-08）。
+        appendDelegatedPolicyOverrides(
+          agent.session,
+          task && task.role === 'worker'
+            ? policy
+            : { ...policy, permissionPreset: undefined, approvalPolicy: undefined, sandboxMode: 'read-only' },
+        );
         // 使用 DSH 的当前工作目录，原始工作区仍来自会话头。
         if (cwd !== undefined) await childCtx.get('workingDirectory')?.set(agent, cwd, signal);
         if (task) {
           task.monitor(agent);
           registerTaskTools(childCtx,agent,task.command,task.role,task.memorySources,task.stageAvailable,task.stagePhase);
-          await loadCarryMemory(agent, await resolveMemoryScope(task.command.origin.cwd, memoryRoot), signal);
+          const trackedCwd = effectiveCwdOf(agent, task.command.origin.cwd);
+          const scope = await resolveMemoryScope(trackedCwd || null, memoryRoot);
+          const cores = await loadCarryMemory(agent, scope, signal, task.role === 'reviewer' ? 'reviewer' : false);
+          contextState.checkAndRecordMemory(agent.session, trackedCwd, hashMemoryCores(cores));
         }
         // 用 DSH 子会话记录和原会话地址接入工作台的实时会话视图。
         const owned = journal?.byChild(childId);
@@ -185,16 +306,10 @@ export function createDshHost(ctx: Context, { store, createUserMessage, journal,
     const id = command.taskIds?.[role] ?? randomUUID() as SessionId;
     let offeredSources:number[]=[];
     let stageNumber=0;
-    const stageAvailable=()=>stageNumber>(role==='cognition'?1:0);
+    const stageAvailable=()=>stageNumber>=1;
     const stagePhase=()=>stageNumber;
     const memorySources=()=>offeredSources;
     const stored = command.taskIds && await ctx.sessionPersistence.stat(id, { signal });
-    // Do not replay earlier work once actual execution has begun.
-    let executionStarted=false;
-    if(role==='cognition'&&command.taskIds){
-      const executionEvents=await readStored(command.taskIds.execution,command);
-      executionStarted=executionEvents.some(e=>e.type==='user/message'&&e.data.source.kind==='carry-step'&&(e.data.source.step??0)>=3);
-    }
     if (stored) assertChild(stored, parent.id);
     // 已开始的任务由 DSH 从同一会话恢复，沿用原有工具结果和已完成轮次。
     const modern=stored?.header.origin!=='subagent';
@@ -210,14 +325,18 @@ export function createDshHost(ctx: Context, { store, createUserMessage, journal,
       // Adopt the exact idle writer for this phase instead of opening a second writer.
       assertChild(visible.session,parent.id);
       if(!isCarryWorkSession(visible.session)||visible.status!=='idle'||resumed.has(id)||stageRoots.has(id))throw new Error('任务会话正在被其他工作占用，请等待后继续');
-      if(visible.session.snapshotEvents().some(e=>e.type==='user/message'&&isOrdinaryWorkInput(e.data.source))||
+      if(ownSessionEvents(visible.session.snapshotEvents()).some(e=>e.type==='user/message'&&isOrdinaryWorkInput(e.data.source))||
         [...visible.inbox.nextTurn,...visible.inbox.nextStep].some(m=>isOrdinaryWorkInput(m.source)))throw new Error('任务会话包含普通会话输入，需先核对');
       const expected=resolveChildAgentOptions(parent,undefined,0);
       if(visible.options.provider!==expected.provider||visible.options.model!==expected.model)throw new Error('原生查看会话的模型与委托模型不一致，请重启桌面端后从助手继续');
       installMonitor(visible);
+      if (role === 'reviewer') restrictWorkflowScope(visible);
       const registration=visible.ctx.plugin(async scoped=>{
         registerTaskTools(scoped,visible,command,role,memorySources,stageAvailable,stagePhase);
-        await loadCarryMemory(visible,await resolveMemoryScope(command.origin.cwd,memoryRoot),signal,false,scoped);
+        const trackedCwd = effectiveCwdOf(visible, command.origin.cwd);
+        const scope = await resolveMemoryScope(trackedCwd || null, memoryRoot);
+        const cores = await loadCarryMemory(visible, scope, signal, role === 'reviewer' ? 'reviewer' : false, scoped);
+        contextState.checkAndRecordMemory(visible.session, trackedCwd, hashMemoryCores(cores));
       });
       try{await registration;}catch(error){await registration.dispose();throw error;}
       trace?.('task.native-view.reused',{sessionId:id,owner:parent.id,commandId:command.commandId,role});
@@ -226,86 +345,84 @@ export function createDshHost(ctx: Context, { store, createUserMessage, journal,
       resumeSessionId: id, signal, agentOptions: resolveChildAgentOptions(parent, undefined, stored.header.origin === 'subagent' ? stored.header.delegationDepth ?? resolveChildDepth(parent, 2) : 0),
       async setup(childCtx, agent) {
         if(stored.header.origin==='subagent')await applyChildComposition(childCtx,undefined,{agentPreset:stored.header.agentPreset});
-        else if(stored.header.agentPreset!==undefined){
+        else if(role!=='reviewer'&&stored.header.agentPreset!==undefined){
           const presets=childCtx.get('agentPresets');
           if(!presets)throw new Error('Carry 工作 Agent 缺少 DSH 预设服务');
           await presets.mount(childCtx,stored.header.agentPreset);
         }
         installMonitor(agent);
+        if (role === 'reviewer') restrictWorkflowScope(agent);
         registerTaskTools(childCtx,agent,command,role,memorySources,stageAvailable,stagePhase);
-        await loadCarryMemory(agent, await resolveMemoryScope(command.origin.cwd, memoryRoot), signal);
+        const trackedCwd = effectiveCwdOf(agent, command.origin.cwd);
+        const scope = await resolveMemoryScope(trackedCwd || null, memoryRoot);
+        const cores = await loadCarryMemory(agent, scope, signal, role === 'reviewer' ? 'reviewer' : false);
+        contextState.checkAndRecordMemory(agent.session, trackedCwd, hashMemoryCores(cores));
       },
     }) : await createOwned(id, parent, parent, signal, { role, command,memorySources,stageAvailable,stagePhase,monitor:installMonitor });
     }catch(error){stageRoots.delete(id);monitor?.dispose();throw error;}
     resumed.set(id, handle);
-    if(role==='execution')executionStarted=handle.agent.session.snapshotEvents().some(e=>e.type==='user/message'&&e.data.source.kind==='carry-step'&&(e.data.source.step??0)>=3)
-      ||!!handle.agent.inbox?.nextTurn.some(m=>m.source.kind==='carry-step'&&(m.source.step??0)>=3);
     const title = taskTitle(role);
     let step = 0;
+    const matchesCommand = (src: { kind: string; commandId?: string }): src is { kind: 'carry-step'; step?: number; commandId?: string; correctionSeq?: number } =>
+      src.kind === 'carry-step' && (src.commandId !== undefined ? src.commandId === command.commandId : !command.reusedWorker);
     return {
+      reused: role === 'worker' && Boolean(command.reusedWorker),
       async send(phase: string, text: string, attachments: readonly ContentBlock[] = []) {
         signal.throwIfAborted();
         const order = ++step;
         stageNumber=order;
         try {
-        // C1 prepares general work; task-specific corrections enter at C2.
-        const corrections=role==='cognition'&&order===1?[]:currentCorrections(command,role);
+        const corrections=currentCorrections(command,role);
         const correctionSeq=corrections.at(-1)?.seq??-1;
-        const handoff=role==='cognition'?order===4:order===2;
-        const required=role==='cognition'?order===4:order===1||order===2;
         const checkDecision=(value:StepValue|undefined):StepValue|undefined=>{
-          if(executionStarted||(!handoff&&!(required&&!value)))return value;
+          if(role!=='worker')return value;
           const questions=handoffQuestions(parent.session.snapshotEvents(),command.commandId,role,order,!value);
           const relevant=questions.filter(q=>q.answerRecordSeq===undefined||(value&&q.answerRecordSeq>(value.source.correctionSeq??-1)));
           if(relevant.length)throw new DecisionWait(phase,relevant.map(q=>q.id),value);
           return value;
         };
-        const rememberWork=(value:StepValue):StepValue=>{
-          if(role==='execution'&&order===3&&writeRecord&&command.taskIds&&value.text.trim()){
-            const previous=readCarryEntries(parent.session.snapshotEvents())[command.commandId]?.workResult;
-            if(!previous||previous.source.childSessionId!==value.source.childSessionId||previous.source.assistantEventSeq!==value.source.assistantEventSeq){
-              publishCarryView(command,{kind:'work-result',result:value},writeRecord);
-            }
-          }
-          return value;
-        };
-        // Once original user input has entered this session (C2+ / E1+), keep it
-        // eligible across subsequent turns so carry_remember is not dynamically
-        // removed between stages (which invalidates the LLM KV prefix cache).
-        const originalVisible=role==='cognition'?order>=2:order>=1;
+        // Keep original user input eligible across turns so carry_remember
+        // is not dynamically removed between stages (preserving KV prefix cache).
+        const originalVisible=order>=1;
         offeredSources=[...(originalVisible?[command.commandSeq]:[]),...corrections.map(row=>row.sourceSeq)];
         if(corrections.length&&!await ctx.sessions.flush(parent.session))throw new Error('用户纠正未确认保存');
         const withCorrections=(content:readonly ContentBlock[])=>[...content,...correctionBlocks(corrections)];
         const events = handle.agent.session.snapshotEvents();
-        if(modern&&(events.some(e=>e.type==='user/message'&&isOrdinaryWorkInput(e.data.source))||
+        const ownEvents = ownSessionEvents(events);
+        if(modern&&(ownEvents.some(e=>e.type==='user/message'&&isOrdinaryWorkInput(e.data.source))||
           [...handle.agent.inbox.nextTurn,...handle.agent.inbox.nextStep].some(m=>isOrdinaryWorkInput(m.source))))
           throw new Error('Carry 工作会话混入普通会话输入，请核对实际工作状态');
         const isPhaseMessage = (event: (typeof events)[number]) =>
-          event.type === 'user/message' && event.data.source.kind === 'carry-step' && event.data.source.step === order;
-        const prior = events.findLast(isPhaseMessage);
-        const queued = handle.agent.inbox?.nextTurn.find(message => message.source.kind === 'carry-step' && message.source.step === order);
+          event.type === 'user/message' && matchesCommand(event.data.source) && event.data.source.step === order;
+        const prior = ownEvents.findLast(isPhaseMessage);
+        const queued = handle.agent.inbox?.nextTurn.find(message => matchesCommand(message.source) && message.source.step === order);
         let admitted: Receipt['messageId'] | undefined;
         let retryContent: readonly ContentBlock[] | undefined;
         if (prior?.type === 'user/message' && !queued) {
           const previous = modern?readSavedStage(events,{childId:id,messageId:prior.data.id}):
             readTurnResult(events, { childId: id, messageId: prior.data.id });
-          if(modern&&!previous&&(events.some(e=>e.type==='user/message'&&e.data.source.kind==='carry-step'&&(e.data.source.step??0)>order)||handle.agent.inbox.nextTurn.some(m=>m.source.kind==='carry-step'&&(m.source.step??0)>order)))
+          if(modern&&!previous&&(ownEvents.some(e=>e.type==='user/message'&&matchesCommand(e.data.source)&&(e.data.source.step??0)>order)||handle.agent.inbox.nextTurn.some(m=>matchesCommand(m.source)&&(m.source.step??0)>order)))
             throw new Error('先前阶段缺少交接记录，不能重做已开始下游工作的阶段');
           const priorSource=prior.data.source;
           const priorCorrection=previous?.status==='completed'&&previous.value.source.correctionSeq!==undefined?
             previous.value.source.correctionSeq:priorSource.kind==='carry-step'?priorSource.correctionSeq??-1:-1;
-          const staleDelivery=role==='execution'&&order===4&&priorCorrection<correctionSeq;
-          const staleHandoff=!executionStarted&&handoff&&handoffQuestions(parent.session.snapshotEvents(),command.commandId,role,order)
-            .some(q=>q.answerRecordSeq!==undefined&&q.answerRecordSeq>priorCorrection);
-          if(previous?.status==='completed'&&!staleDelivery&&!staleHandoff)return checkDecision(rememberWork({...previous.value,source:{...previous.value.source,correctionSeq:priorCorrection}}));
-          if(previous?.status==='completed'&&(staleDelivery||staleHandoff)){
-            // Only repeat final review, which examines existing real effects.
-            // Earlier completed execution is never blindly replayed.
-            retryContent=[{type:'text',text},...attachments,{type:'text',text:staleHandoff?'已取得影响本阶段交接的实际用户答复。核对已有认识或计划，修订受影响部分后提供当前阶段有效成果。':'已有交付之后收到新纠正。先回查实际已有工作及外部效果，修订受影响部分并重新验收。'}];
-          } else if (previous?.status === 'stopped' && previous.reason === 'missing-final-text' && !(role==='cognition'?order===4:order!==3)) return undefined;
+          const reviewerDraftChanged = role === 'reviewer'
+            && !prior.data.content.some(block => block.type === 'text' && block.text === text);
+          const staleHandoff=(role==='worker'&&(
+            ((phase==='二轮核准'||phase==='修订交付')&&correctionSeq>priorCorrection)||
+            handoffQuestions(parent.session.snapshotEvents(),command.commandId,role,order)
+              .some(q=>q.answerRecordSeq!==undefined&&q.answerRecordSeq>priorCorrection)
+          ))||(role==='reviewer'&&phase==='交付检视'&&(correctionSeq>priorCorrection||reviewerDraftChanged));
+          if(previous?.status==='completed'&&!staleHandoff)return checkDecision({...previous.value,source:{...previous.value.source,correctionSeq:priorCorrection}});
+          if((previous?.status==='completed'||(previous?.status==='stopped'&&previous.reason==='missing-final-text'))&&staleHandoff){
+            const reasonHint=role==='reviewer'&&correctionSeq<=priorCorrection
+              ?'子代理草稿已更新，请重新审阅并给出当前有效检视结论。'
+              :'已取得影响本阶段的新用户纠正或答复。核对已有认识，修订受影响部分后提供当前阶段有效成果。';
+            retryContent=[{type:'text',text},...attachments,{type:'text',text:reasonHint}];
+          } else if (previous?.status === 'stopped' && previous.reason === 'missing-final-text' && (phase === '讨论与查证' || phase === '首轮独立检视')) return undefined;
           if ((!modern&&previous?.status==='waiting')||(modern&&!previous&&handle.agent.status==='running')) admitted = prior.data.id;
           else if(!retryContent) {
-            const original = events.find(isPhaseMessage);
+            const original = ownEvents.find(isPhaseMessage);
             if (original?.type !== 'user/message') throw new Error('找不到中断阶段原始消息');
             // An absent handoff record does not prove that work never happened.
             // Retain actual earlier output as evidence, not as a settled result.
@@ -321,9 +438,30 @@ export function createDshHost(ctx: Context, { store, createUserMessage, journal,
         if (writeRecord) {
           publishCarryView(command, { kind: 'task', task: { id, parentId: parent.id, role, title, phase, modern } }, writeRecord);
         }
+        // CC-07: 仅在首次、压缩后、切项目或文件 hash 变更时重注入记忆与 communication.md。
+        const injectedBlocks: ContentBlock[] = [];
+        const trailingBlocks: ContentBlock[] = [];
+        if (!admitted && !queued) {
+          const currentCwd = effectiveCwdOf(handle.agent, command.origin.cwd);
+          const scope = await resolveMemoryScope(currentCwd || null, memoryRoot);
+          const cores = await readMemoryCores(scope, signal);
+          const memCheck = contextState.checkAndRecordMemory(handle.agent.session, currentCwd, hashMemoryCores(cores));
+          if (memCheck.refresh) {
+            injectedBlocks.push({ type: 'text', text: memoryContext(scope, cores, role === 'reviewer' ? 'reviewer' : false) });
+            trace?.('context.memory.reinjected', { sessionId: id, role, phase, reason: memCheck.reason, cwd: currentCwd });
+          }
+          if (role === 'worker' && (phase === '二轮核准' || phase === '修订交付')) {
+            const commCheck = contextState.checkAndRecordCommunication(handle.agent.session, currentCwd, userFacingExpression);
+            if (commCheck.inject) {
+              trailingBlocks.push({ type: 'text', text: userFacingExpression });
+              trace?.('context.communication.injected', { sessionId: id, role, phase, reason: commCheck.reason, cwd: currentCwd });
+            }
+          }
+        }
         // 用 DSH 消息 API 把本轮原样送入同一个 Agent 的收件箱。
+        const baseContent = retryContent ?? [{ type: 'text', text }, ...attachments];
         const message = admitted || queued ? undefined : createUserMessage({
-          content: withCorrections(retryContent ?? [{ type: 'text', text }, ...attachments]), source: { kind: 'carry-step', step: order,...(correctionSeq>=0?{correctionSeq}:{}) },
+          content: withCorrections([...injectedBlocks, ...baseContent, ...trailingBlocks]), source: { kind: 'carry-step', step: order, commandId: command.commandId, ...(correctionSeq>=0?{correctionSeq}:{}) },
         });
         if (message) handle.agent.followup(message);
         else if(modern&&queued&&handle.agent.status==='idle'){
@@ -341,7 +479,7 @@ export function createDshHost(ctx: Context, { store, createUserMessage, journal,
         if(modern){
           if(!monitor||!writeRecord)throw new Error('缺少阶段交接记录或原生工作监听');
           const result=await settleStage(ctx,handle.agent,receipt,monitor,writeRecord,signal);
-          if(result.status==='completed')return checkDecision(rememberWork(result.value));
+          if(result.status==='completed')return checkDecision(result.value);
           if(result.status==='stopped'&&result.reason==='missing-final-text')return checkDecision(undefined);
           throw new Error(phase+'：'+result.reason);
         }
@@ -352,7 +490,7 @@ export function createDshHost(ctx: Context, { store, createUserMessage, journal,
         if (result.status === 'completed') {
           const delivered=observed.events.find(e=>e.type==='user/message'&&e.data.id===messageId);
           const applied=delivered?.type==='user/message'&&delivered.data.source.kind==='carry-step'?delivered.data.source.correctionSeq??-1:-1;
-          return checkDecision(rememberWork({...result.value,source:{...result.value.source,correctionSeq:applied}}));
+          return checkDecision({...result.value,source:{...result.value.source,correctionSeq:applied}});
         }
         if (result.status === 'stopped' && result.reason === 'missing-final-text') return checkDecision(undefined);
         throw new Error(phase + '：' + result.reason);
@@ -369,27 +507,38 @@ export function createDshHost(ctx: Context, { store, createUserMessage, journal,
   }
 
   function registerTaskTools(childCtx: Context,agent:Agent,command: CarryCommand, role: TaskRole,memorySources:()=>readonly number[],stageAvailable:()=>boolean,stagePhase:()=>number) {
+    if (role === 'reviewer') {
+      // CC-08: 收走 reviewer 全部调研与写工具，仅保留只读文本审阅；历史由原生 fork seed 对称继承。
+      childCtx.tools.restrict?.({ allow: [] });
+      childCtx.systemPrompt.section({
+        name: 'carry-task-boundary',
+        order: 81,
+        interpolate: false,
+        text: '## 独立只读检视边界\n\n仅对照用户原话、已继承的会话前文、适用记忆与历史决定审阅子代理交回的草稿，不另做调查、不修改文件，输出放行或具体疑点。',
+      });
+      return;
+    }
+    // CC-05: 先在 worker scope 屏蔽 carry-cognition / carry-remember（从目录与加载入口剔除），保留 guardWorkerSkill 作兜底。
+    // worker 已通过原生 fork seed 继承完整父会话，不再注入原会话 ID、重复前文或额外历史翻查工具。
+    shadowWorkerSkills(childCtx);
+    childCtx.tools.guard?.(guardWorkerSkill);
     registerWorkMethods(childCtx,agent);
-    const deny=role==='cognition'?(['edit','write'] as const).filter(name=>childCtx.tools.get?.(name,agent)):[];
-    if(deny.length)childCtx.tools.restrict?.({deny});
-    const registration={when:({agent:caller}:{agent:Agent})=>caller===agent&&stageAvailable()};
-    registerCognitionHistory(childCtx,command,role==='cognition',stageAvailable,registration,agent);
     const session = command.parent.session;
-    registerCarryTasks(childCtx, command, () => readEntries?.(session) ?? readCarryEntries(session.snapshotEvents(), journal?.historyArchive()),registration);
-    if(memoryActions)registerTaskRemember(childCtx,agent,command,memorySources,memoryActions);
     const canAsk=!!(writeRecord&&command.taskIds);
+    if(canAsk || command.relatedTo){
+      registerCarryTasks(childCtx, command, () => readEntries?.(session) ?? readCarryEntries(session.snapshotEvents(), journal?.historyArchive()), caller => caller === agent && stageAvailable());
+    }
+    if(memoryActions)registerTaskRemember(childCtx,agent,command,memorySources,memoryActions);
     if(canAsk){
       registerTaskQuestion(childCtx,agent,command,role,stagePhase,stageAvailable,writeRecord,()=>ctx.sessions.flush(command.parent.session));
     }
-    const taskBoundary=role==='cognition'
-      ?'当前会话承担 Carry 认知工作（只读调查与委托形成）。各轮产出均供内部工作流使用，用户不直接阅读；不在回复中向用户发问、寒暄或征询确认。'
-      :'当前会话承担 Carry 执行工作。规划、检视与执行轮的产出均供内部流转，不在回复中向用户发问或征询确认；仅最终交付轮直接面向用户回复。';
     const taskGuides=[
-      taskBoundary,
       ...(canAsk?['- 需用户提供无法自行查明的信息、作出重要取舍或授权时，用 carry_ask_user 提交、carry_tasks 回查进展与答复。']:[]),
       ...(memoryActions?['- 按运行时上下文中的 Carry 长期记忆入口条件逐层读取适用要求；用户明确要求保存、修订或遗忘长期记忆时，用 carry_remember 提交对应原始消息；工作中确认未来会话有重要价值的认识时提交 note，说明依据和适用条件（新要求立即生效，不直接修改长期记忆文件）。']:[]),
     ];
-    childCtx.systemPrompt.section({name:'carry-task-boundary',order:81,interpolate:false,text:'## Carry 工作边界\n\n'+taskGuides.join('\n')});
+    if(taskGuides.length){
+      childCtx.systemPrompt.section({name:'carry-task-boundary',order:81,interpolate:false,text:'## Carry 工具边界\n\n'+taskGuides.join('\n')});
+    }
   }
 
   // 兼容已保存的三会话工作流。
@@ -474,6 +623,7 @@ export function createDshHost(ctx: Context, { store, createUserMessage, journal,
   async function release(childId: SessionId) {
     const owned = resumed.get(childId);
     resumed.delete(childId);
+    contextState.clear(childId);
     if (owned) {
       try {
         if (journal?.byChild(childId)) restrictWorkflowScope(owned.agent);
@@ -572,5 +722,5 @@ export function createDshHost(ctx: Context, { store, createUserMessage, journal,
     }
   }
 
-  return { observeClaim, observeDiscard, openCarry, openTask, enqueue, findReceipt, readSettledEvents, release };
+  return { observeClaim, observeDiscard, observeSessionEvent, contextState, openCarry, openTask, enqueue, findReceipt, readSettledEvents, release };
 }

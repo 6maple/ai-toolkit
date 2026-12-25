@@ -1,11 +1,12 @@
-import { pluginRecordOf, type SessionEvent } from '@deepseek-ai/dsh-session';
+import type { SessionEvent } from '@deepseek-ai/dsh-session';
+import { pluginRecordOf } from '@deepseek-ai/dsh-session-store';
 import type { ContentBlock } from '@deepseek-ai/dsh-llm';
 import { z } from 'zod';
 import type { StepValue } from './types.mts';
 
 export const questionSchema=z.object({
   id:z.string().min(1),commandId:z.string(),childId:z.string(),
-  role:z.enum(['cognition','execution']),phase:z.number().int().positive(),
+  role:z.enum(['worker','reviewer','cognition','execution']),phase:z.number().int().positive(),
   callId:z.string().min(1),question:z.string().trim().min(1),blocksHandoff:z.boolean().optional(),
 });
 export type Question=z.infer<typeof questionSchema>;

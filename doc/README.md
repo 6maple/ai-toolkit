@@ -6,7 +6,7 @@
 
 [项目 Base](base/README.md) 是 Brain、Carry 及相关实现共同背景、目的、长期设计思想与认识论纪律的正式入口。按该入口恢复共同认识，再按当前任务查阅有关模型研究、组件设计与真实代码。
 
-[模型能力、局限与实际失误](research/model-capabilities-and-limitations.md) · [高水平通用认知详细研究](../code/brain/doc/v7/02-generalist-cognition-research.md)
+[模型能力、局限与实际失误](research/model-capabilities-and-limitations.md) · [Carry Cognition 提示词设计账本](research/carry-cognition-prompt-design.md) · [高水平通用认知详细研究](../code/brain/doc/v7/02-generalist-cognition-research.md)
 
 各组件的版本与实际实现状态由其自身文档和代码说明。项目协作入口为 [AGENTS.md](../AGENTS.md)。
 

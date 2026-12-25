@@ -1,6 +1,5 @@
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { Context } from '@deepseek-ai/cordis';
-import type { ToolRegistrationOptions } from '@deepseek-ai/dsh-tools';
 import type { CarryCommand, OriginSession } from './types.mts';
 import { readCarryEntries } from './carry-view.mts';
 
@@ -48,8 +47,24 @@ export function readAssistantHistory(origin:OriginSession,before:number,limit=pa
   return {messages:page.reverse(),nextBefore:messages.length>limit?page[0]?.seq:undefined};
 }
 
+export function latestCompletedCarryEntry(origin: OriginSession, before: number) {
+  for (let end = before; end > 0;) {
+    const start = Math.max(0, end - scanSize);
+    for (const event of origin.events(start, end).toReversed()) {
+      if (event.type !== 'command/run' || event.data.name !== 'carry' ||
+          event.data.source.kind !== 'user' || typeof event.data.args !== 'string') continue;
+      const previous = readCarryEntries(origin.events(event.seq, before))[event.data.commandId];
+      if (previous?.status === 'completed' && previous.text.trim()) {
+        return { seq: event.seq, text: event.data.args, reply: previous.text };
+      }
+    }
+    end = start;
+  }
+  return undefined;
+}
+
 export function registerCognitionHistory(ctx: Context, command: CarryCommand, injectRecent = true,
-  available?:()=>boolean,registration?:ToolRegistrationOptions,agent?:Agent) {
+  available?:()=>boolean,agent?:Agent) {
   const { origin, commandSeq } = command;
   ctx.systemPrompt.context({
     name: 'carry-origin', order: ctx.systemPrompt.getContextOrder('SUBAGENT_DELEGATION') + 1,
@@ -57,21 +72,16 @@ export function registerCognitionHistory(ctx: Context, command: CarryCommand, in
     text: available ? ()=>available()?'原助手会话 ID：'+origin.id+'\n本次委托 ID：'+command.commandId+'；原始用户事件：'+commandSeq:'' :
       '原助手会话 ID：' + origin.id + '\n本次委托 ID：' + command.commandId + '；原始用户事件：' + commandSeq,
   });
-  const [latest] = injectRecent ? readCarryMessages(origin, commandSeq, 1).messages : [];
+  const latest = injectRecent ? latestCompletedCarryEntry(origin, commandSeq) : undefined;
   if (latest) {
-    const anchor = origin.events(latest.seq, latest.seq + 1)[0];
-    const previous = anchor?.type === 'command/run'
-      ? readCarryEntries(origin.events(latest.seq, commandSeq))[anchor.data.commandId]
-      : undefined;
-    const reply = previous?.status === 'completed' ? previous.text : '';
-    // 使用 DSH 原生请求上下文，保留原有 system prompt 和准备消息正文。
-    const recent='最近一次 Carry 用户消息\n'+latest.text+(reply?'\n\n助手交付\n'+reply:previous?'\n\n委托状态：'+previous.status+'；阶段：'+previous.phase:'');
+    // 仅注入最近一条已完成的 Carry 交付，过滤 failed/interrupted 脏状态。
+    const recent = '最近一次已完成 Carry 用户消息\n' + latest.text + '\n\n助手交付\n' + latest.reply;
     ctx.systemPrompt.context({
       name: 'carry-recent-request',
       order: ctx.systemPrompt.getContextOrder('SUBAGENT_DELEGATION') + 1,
       required: true,
       interpolate: false,
-      text: available?()=>available()?recent:'':recent,
+      text: available ? () => available() ? recent : '' : recent,
     });
   }
 
@@ -99,5 +109,5 @@ export function registerCognitionHistory(ctx: Context, command: CarryCommand, in
       const boundary = typeof before === 'number' ? Math.min(commandSeq, before) : commandSeq;
       return { text: JSON.stringify(command.instruction!==undefined?readAssistantHistory(origin,boundary):readCarryMessages(origin, boundary)) };
     },
-  }, registration);
+  });
 }

@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-session-persistence';
-import { pluginRecordOf, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session';
+import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session';
+import { pluginRecordOf } from '@deepseek-ai/dsh-session-store';
 import { readCarryEntries } from './carry-view.mts';
 import { hasCarryWorkMarker } from './work-role.mts';
 import type { MemorySource, Positions } from './memory-materials.mts';

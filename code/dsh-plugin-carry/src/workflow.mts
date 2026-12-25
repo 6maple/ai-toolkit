@@ -1,11 +1,37 @@
 import type { StepValue } from "./types.mts";
 import type { ContentBlock } from "@deepseek-ai/dsh-llm";
-import { userFacingExpression } from './work-methods.mts';
 
-export type TaskRole = "cognition" | "execution";
+export type TaskRole = "worker" | "reviewer";
 
 export interface CarryTask {
+  readonly reused?: boolean;
   send(phase: string, text: string, attachments?: readonly ContentBlock[]): Promise<StepValue | undefined>;
+}
+
+/** CC-10: 自动前置的未交付草稿可见性标记 */
+export const UNDELIVERED_VISIBILITY_MARKER = "上一版未发给用户，最终答复只承接用户已看到的内容。";
+
+/** CC-10 / CC-11: 检视疑点证据锚点（对齐最新版 SKILL.md） */
+export const DOUBTS_ANCHOR = "以下是检视疑点，不是用户新决定。按证据判断：原判断有依据就保留，有反证或漏查就改。";
+
+export interface ReviewVerdict {
+  verdict: "pass" | "revise";
+  doubts: string;
+}
+
+export function parseReviewVerdict(text: string | undefined): ReviewVerdict {
+  const trimmed = (text ?? "").trim();
+  if (!trimmed) return { verdict: "pass", doubts: "" };
+  const lines = trimmed.split(/\r?\n/);
+  const firstIndex = lines.findIndex(line => line.trim().length > 0);
+  const firstLine = (firstIndex >= 0 ? lines[firstIndex] : "").trim();
+  const rest = (firstIndex >= 0 ? lines.slice(firstIndex + 1).join("\n") : "").trim();
+  if (/^(?:VERDICT\s*[:：]\s*)?(?:PASS\b|放行(?=$|[\s：:,，.。!！—\-]))/i.test(firstLine)) {
+    return { verdict: "pass", doubts: "" };
+  }
+  const cleanedFirst = firstLine.replace(/^(?:VERDICT\s*[:：]\s*)?(?:REVISE|修订|退回)\s*[:：\-—]?\s*/i, "").trim();
+  const doubts = [cleanedFirst, rest].filter(Boolean).join("\n").trim();
+  return { verdict: "revise", doubts: doubts || trimmed };
 }
 
 function requireText(value: StepValue | undefined, message: string): StepValue {
@@ -13,26 +39,24 @@ function requireText(value: StepValue | undefined, message: string): StepValue {
   return value;
 }
 
-function section(title: string, text: string): string {
-  return "\n\n## " + title + "\n\n" + text;
+function missingDraftNote(title: string, value: StepValue | undefined): string | undefined {
+  return value?.text.trim()
+    ? undefined
+    : `## ${title}\n\n未取得本阶段最终正文。回查本阶段实际工作和有效依据，补齐后续工作所需的认识。`;
 }
 
-function resultSection(title: string, value: StepValue): string {
-  const { childSessionId, turn, assistantEventSeq } = value.source;
-  return section(title, "来源：会话 " + childSessionId + "，轮次 " + turn + "，事件 " + assistantEventSeq + "\n\n" + value.text);
+function reviewerUserSection(userMessage: string, instruction?: string): string {
+  const parts = [`用户原话：\n${userMessage}`];
+  if (instruction) parts.push(`补充说明：\n${instruction}`);
+  return parts.join("\n\n");
 }
 
-function resultRef(title: string, value: StepValue): string {
-  return section(title, "见前文第 " + value.source.turn + " 轮回复（上下文已有全文，直接参照即可）。");
+function reviewDoubtsText(doubts: string): string {
+  return `${DOUBTS_ANCHOR}\n\n${doubts}`;
 }
 
-function cognitionRef(title: string, value: StepValue | undefined): string {
-  return value?.text.trim() ? resultRef(title, value) : section(title, '未取得本阶段最终正文。回查本阶段实际工作和有效依据，补齐后续工作所需的认识。');
-}
-
-function stageMessage(materials: string, instructions: string): string {
-  return "<stage_materials>\n" + materials.trimStart() + "\n</stage_materials>\n\n" + instructions;
-}
+/** 终审打回修订的最大轮次（防死循环安全阀）。 */
+export const MAX_REVISION_ROUNDS = 2;
 
 export async function runWorkflow(
   userMessage: string,
@@ -40,202 +64,94 @@ export async function runWorkflow(
   attachments: readonly ContentBlock[] = [],
   instruction?: string,
 ): Promise<StepValue | undefined> {
-  const cognition = await openTask("cognition");
-  await cognition.send("认知准备", cognitionPrompt.prepare);
-  const understood = await cognition.send(
-    "认知",
-    stageMessage(
-      section("用户原话", userMessage) + (instruction ? section("原助手提供的工作说明（需与用户原话核对）", instruction) : ""),
-      cognitionPrompt.understand,
-    ),
-    attachments,
-  );
-  const checked = await cognition.send(
-    "认知自检",
-    stageMessage(
-      cognitionRef("待检视的认知成果", understood),
-      cognitionPrompt.check + "\n\n" + dynamicChecklist,
-    ),
-  );
-  const goal = requireText(await cognition.send(
-    "认知确认",
-    stageMessage(
-      section("用户原话", userMessage)
-        + cognitionRef("原认知成果", understood)
-        + cognitionRef("认知检视及实际修订", checked),
-      cognitionPrompt.confirm,
-    ),
-  ), "认知确认未提供委托正文");
+  const worker = await openTask("worker");
+  const reviewer = await openTask("reviewer");
 
-  const execution = await openTask("execution");
-  const plan = requireText(await execution.send(
-    "计划",
-    stageMessage(
-      section("用户原话", userMessage) + resultSection("认知确认形成的委托", goal),
-      executionPrompt.plan,
-    ),
+  // 1. 100% 固定主干：首轮讨论与查证（按 SKILL.md 区分首次委派与复用续问，不套程序式 XML 壳）
+  const firstWorkerParts = worker.reused
+    ? [userMessage, ...(instruction ? [instruction] : [])]
+    : [userMessage, ...(instruction ? [instruction] : []), workerPrompt.understand];
+  const draft = await worker.send(
+    "讨论与查证",
+    firstWorkerParts.filter(Boolean).join("\n\n"),
     attachments,
-  ), "计划轮未提供整体计划正文");
-  const reviewed = requireText(await execution.send(
-    "计划自检",
-    stageMessage(
-      resultRef("待检视的整体计划", plan),
-      executionPrompt.checkPlan + "\n\n" + dynamicChecklist,
-    ),
-  ), "计划自检未提供修订后的完整计划正文");
-  const worked = await execution.send(
-    "计划确认并执行",
-    stageMessage(
-      resultRef("计划检视形成的有效计划", reviewed),
-      executionPrompt.execute + "\n\n" + dynamicChecklistRef,
-    ),
   );
-  return execution.send(
-    "执行确认",
-    stageMessage(
-      section("用户原话", userMessage)
-        + resultSection("认知确认形成的委托（回查原始交接及最新修订）", goal)
-        + resultRef("执行前的有效计划（仅供回查）", reviewed)
-        + (worked?.text.trim()
-          ? resultRef("执行轮实际返回正文", worked)
-          : section("执行轮结果", "没有取得执行轮最终正文。按实际工作记录及产物核对已完成工作和仍缺少的内容。")),
-      executionPrompt.confirm
-        + "\n\n" + dynamicChecklistRef
-        + "\n\n" + userFacingExpression,
-    ),
+
+  // 2. 100% 固定主干：首轮独立只读检视（reviewer 原生对称继承父会话 + CC-08 零工具只读）
+  const draftText = draft?.text.trim() || "（工作会话首轮未返回正文）";
+  const firstReviewRaw = await reviewer.send(
+    "首轮独立检视",
+    [
+      reviewerUserSection(userMessage, instruction),
+      `以下是子代理交回的草稿：\n\n${draftText}`,
+      reviewerPrompt.review,
+    ].join("\n\n"),
+    attachments,
   );
+  const firstReview = parseReviewVerdict(firstReviewRaw?.text);
+
+  // 3. 100% 固定主干：CC-11 确定性推进二轮核准并直接面向用户成稿（CC-07 按需注入 communication.md）
+  const missingFirstDraft = missingDraftNote("首轮草稿", draft);
+  const verifyParts = [
+    UNDELIVERED_VISIBILITY_MARKER,
+    ...(missingFirstDraft ? [missingFirstDraft] : []),
+    workerPrompt.verify,
+    ...(firstReview.verdict === "revise" && firstReview.doubts ? [reviewDoubtsText(firstReview.doubts)] : []),
+  ];
+  const verified = await worker.send("二轮核准", verifyParts.join("\n\n"));
+
+  // 4. 语义收敛闭环：交付检视 → 若仍有实质硬伤则打回修订并复审（受 MAX_REVISION_ROUNDS 熔断保护）
+  let current = requireText(verified, "工作交付未提供正文");
+  for (let revision = 0; ; revision++) {
+    const reviewRaw = await reviewer.send(
+      "交付检视",
+      [`以下是子代理交回的最新草稿：\n\n${current.text}`, reviewerPrompt.finalCheck].join("\n\n"),
+    );
+    const review = parseReviewVerdict(reviewRaw?.text);
+    if (review.verdict !== "revise" || !review.doubts || revision >= MAX_REVISION_ROUNDS) {
+      return current;
+    }
+    const revised = await worker.send(
+      "修订交付",
+      [
+        UNDELIVERED_VISIBILITY_MARKER,
+        reviewDoubtsText(review.doubts),
+        workerPrompt.revise,
+      ].join("\n\n"),
+    );
+    current = requireText(revised, "工作交付未提供正文");
+  }
 }
 
-const cognitionPrompt = {
-  prepare: `## 职责
+const workerPrompt = {
+  understand: `我们先讨论。结合前文和能查到的相关资料，弄清我这次想办成什么、这一轮要走到哪一步。
 
-本轮尚未收到具体任务，只核对上下文《Carry 长期记忆》已提供的核心文件，确认当前生效的长期要求与可用状态。
+按这一轮要回答的问题定查证范围，再想好从哪些方向查。能自己查清的先查清，能并行的尽量一起查。涉及外部框架、规范、最新做法或拿不准是否过时，查一手资料。未查实的标明，不猜。
 
-## 准备工作
+答复时附上关键依据。`,
+  verify: `结合已查到的情况，核准关键判断：我实际要解决什么、实际成因和关键取舍在哪里？只保留有依据的判断，去掉没证据的延伸或脑补。
 
-- 已有正文的核心文件直接使用，简要记录对后续工作有实际影响的长期要求；
-- 文件为空或不存在时直接跳过，不复查存在性、不扫描记忆目录或查找替代文件；
-- 读取失败或记忆归属未明时核查原因并记录缺口；
-- 工作区规则、项目资料与专业 Skill 均待具体任务明确后再按需处理，本轮不提前读取或执行检查。
-
-无有效正文且无异常时简短确认即可。`,
-  understand: `## 目标
-
-用户表达可能省略背景或只提症状/办法。查明实际背景与事实形成关系，理解用户的深层完整意图。
-
-## 取得资料
-
-围绕用户原话与当前工作，主动用工具、记忆与现实资料客观查证，不凭固有认知下判断；按记忆入口和专业 Skill 读取条件先看整体再逐层取详，拿不准是否适用时先读，确认无关即止。
-
-网络是默认调查途径之一，优先查最新的一手权威资料并核对目标版本；拿不准是否需要时先查，决定不查说明与当前任务相关的具体理由。
-
-## 深挖意图与事实
-
-1. **完整意图**
-   - 结合原话、前文、记忆与现实，查明为何此时提出、实际处境、期望结果、必留条件与本次委托范围；区分目标、原因猜测、办法建议与已明确决定。
-   - 存在实质不同的意图解释时，查清各自依赖的背景与下游行为差异，并取得能区分它们的依据；用户的假设和办法视为待查证对象，有反证时据实修正。
-   - 涉及实际使用者时查明真实场景与规则；需解释/汇报时查明读者已有认识与缺口，未确认的表达偏好留作推断。
-2. **事实本质**
-   - 先明整体关键关系，暂不影响判断的下层作黑盒；沿形成关系追查决定结果的条件、机制与关键分支，取得直接上游依据并核查竞争解释与反证。
-   - 重要判断须对应直接来源与成立条件（同源派生材料只计一份依据）；未见新关系时更换证据渠道或查反证，满足任一条件即停止追查：
-     - 查明已无可继续追溯的上游；
-     - 已查明直接上游及其形成关系，且证实继续追查不会实质改变整体判断与后续工作。
-
-## 本次成果
-
-持续对照原话、决定与事实修正认识；仍有能自行查明且会改变判断的疑点继续调查。输出供内部检视与委托确认使用的认识记录，区分已核实事实、用户决定、推断/建议与仍影响判断的未知，保留依据及成立条件。`,
-  check: `## 目标
-
-回到用户原话、有效决定与原始资料客观检视认知成果，确保后续委托准确。
-
-## 检视
-
-1. **意图**：是否漏掉实质不同的竞争解释、场景、条件、委托范围或读者缺口？是否把表面办法、未经核实的前提、推断或先前样式当成用户决定？
-2. **事实**：对每条核心判断，核对支撑它的直接来源、成立条件与独立反证（同源派生材料只计一份依据），并核查证据的真实性、时间、版本与适用范围；确认每条已停追查的关系实际满足停止条件。
-3. **资料与未知**：是否漏掉重要前文、记忆、方法或外部资料，或把摘要/旧认识当事实？已查外部资料核对是否为最新有效一手依据，未查网络核对理由是否成立。能自行查明的继续补查，确实需用户决定的保留未知及影响。
-
-## 修正与成果
-
-补查缺漏并纠正有据问题，复核受影响部分。以待检视认知成果为基础，输出实际修订、依据、对原认识的影响及仍未查明的关键事项（未受影响部分继续成立）；无需修订时说明结论及依据。`,
-  confirm: `## 目标
-
-将原认知、检视修订与最新纠正合并为当前有效认识，形成执行者可独立使用的完整委托正文。
-
-## 完整委托
-
-- 写清背景、用户目标、本次委托、用户真正要取得的结果、用户或既有规则已明确的交付与验收标准、必留条件、适用长期要求与授权范围；需解释/汇报时说明读者已有认识与缺口。
-- 明确区分用户决定、交付条件、已核实事实、当前推断与参考建议，保留重要原话、依据及来源路径。未由用户或既有规则确定的呈现形式、分类方式与执行安排留给执行者决定；认知阶段的核查要求与参考建议不升格为交付要求。
-- **高信号去冗余**：同一目标、事实、条件或依据只在最合适处写清一次并附来源路径，不跨节重复，不替执行者预写答复草稿或逐段正文骨架。
-- 存在重要未知或待用户决定事项时，写明影响及可推进范围。交付前对照原话与修订核对无遗漏，最终只输出委托正文。`,
+依赖的前提尚未证实，先用已有材料核实，缺关键依据再补查。核准后直接面向用户输出完整答复正文，只整理已核实结论，不新增未查实对象或外推适用范围；保留一手出处与待确认边界，删去跨段重复。`,
+  revise: `按以上检视疑点逐项核对证据并修订草稿：原判断有依据就保留，有反证或漏查就改。保留已核实的一手出处与关键待确认边界，删去跨段重复，直接面向用户输出修订后的完整答复正文。`,
 } as const;
 
-const executionPrompt = {
-  plan: `## 目标
+const reviewerPrompt = {
+  review: `你是独立只读检视者。仅对照用户原话、前文和适用记忆审阅子代理交回的草稿，不另做调查、不修改文件。
 
-主动承担专业调查、判断与规划，确定方法、验收目标与整体计划，供检视与执行使用。
+逐项核查以下常见偏差：
+- 理解偏差：对指代和省略的理解有依据吗？有没有把新决定当成笔误或转写错误？有没有漏掉条件、例外或并列要求，把猜测或办法当成目标？
+- 停在表面：用户为什么提出这件事、实际成因、上游条件和用户处境查准了吗？有没有把第一层合理解释当根因，或把没证据的猜测当成前提或额外任务？
+- 取证不足：一手依据能支持关键判断吗？后续判断依赖的前提查实了吗？能区分几种解释的事实查清了吗？
+- 判断失准：排除其他解释的理由充分吗？有没有忽略反证，或只因质疑就改口？
+- 方案失当：方案依赖的条件成立吗？加的限制确有必要吗？换个更直接的做法，代价落在谁身上？
+- 边界不清：有没有把推断当成用户决定，把讨论当成授权，或把能自行查明的事交给用户？
+- 只看局部：答复回应了用户最关心的事吗？
+- 沿用旧判断：已有决定和后来纠正有没有在各自适用范围内生效？新证据改变了哪些结论？
 
-## 专业方法
+输出格式：首行只写 \`VERDICT: PASS\` 或 \`VERDICT: REVISE\`；若为 REVISE，下一行起列出具体疑点与缺失依据（你的疑点不是用户新决定）。`,
+  finalCheck: `对照前文持有的用户原话、会话前文、适用记忆与历史决定，审阅子代理交回的最新草稿。
 
-- 承接认知交接中已有明确来源且无矛盾的事实与环境状态，将本轮调查聚焦于专业方法、适用规范、待改对象、方案可行性与验证方式；遇交接缺口、疑点，或本轮需直接修改目标文件、依赖完整细节做实现设计时，定向回查原始资料。
-- 需要独立成篇的正式报告或书面成品，或用户明确要求完整的工作、分析、决策汇报时，在定验收前读取 carry-report；普通对话问答、要点梳理与简短说明不读报告方法，交付时按面向用户的表达组织。其余领域专业 Skill 按读取条件取得，拿不准先读。
-- 主动查阅最新的网络一手或权威实践资料并核对目标版本；若项目内已有当前有效、依据充分的专业规范且任务仅涉及项目内部现状整理或按既有规范执行，可直接采用并写明不查网络的具体理由，拿不准仍先查。
+核查是否已解决先前疑点、有无未证实前提、有无把能自行查明的事交给用户、以及是否符合面向用户的清晰表达边界。
 
-## 验收与计划
-
-1. **真实验收（完成标准）**：从用户意图与实际用途定结果与可执行的验证手段（测试、运行结果或一手依据）。已定标准与必留条件严格落实；自拟安排与过程指标仅作可修订手段，不替代结果验收。面向用户的交付以读者能快速抓到结论、关键关系（复杂结构、流程或对比优先规划图示或表格）与下一步为验收目标；篇幅与格式按原有精度落实，非确需精确匹配不设机械计数或固定形式验收。
-2. **整体计划（构图与自主边界）**：做好本层整体构图——明确预期结果、核心判断、各部分职责与顺序、关键取舍及依赖；优先采用能直接满足目标的最简可复用方案，具体正文撰写与下层实现暂作黑盒留待执行轮展开。可查事实与普通专业判断自主决定并推进，明确所需资源、授权与关键未知。`,
-  checkPlan: `## 目标
-
-对照用户原话、委托、有效决定与现实资料检视整体计划，输出供执行直接使用的有效计划。
-
-## 检视
-
-1. **验收**：每项关键结论或改动是否均对应可执行的验证手段（测试、运行结果或一手依据）并覆盖组合结果？是否误把自拟安排、过程性指标或无据形式限制当成用户要求？删改妨碍实际效果的检查项；表达类任务按读者用途核对组织方式。
-2. **方法**：是否实际使用适用资料与记忆，避免盲套熟悉做法，并比较更直接可复用的方案？已查外部资料核对最新一手依据，未查网络核对理由是否成立。
-3. **安排与分工**：职责配合能否满足整体目标？方案是否保持最简够用，有无遗漏关键分支、过早展开或重复查验？核对资源、工具与授权现实状态；可查事实、普通专业判断与已获准工作由执行者自主完成，确需用户决定者写明影响与可推进范围。
-
-## 修正与成果
-
-补查缺漏、修正问题并复核受影响安排，输出修订后的当前层完整计划。`,
-  execute: `## 目标
-
-按有效计划完成获准工作，使各部分成果共同满足用户完整目标。
-
-## 逐层执行与核验
-
-- 按依赖推进：每项工作前取得所需上层成果、记忆、Skill 与资料，确认边界与授权（已有可用正文直接使用）。面向用户写作时保持结论先行、结构清晰，复杂关系优先用图示或表格，发现拟定安排不利于达成真实目标或读者理解时按依据修订，同时保留已明确的交付要求。
-- 无法有依据确认当前部分简单时：① 先定整体各部分及配合关系，下层暂作黑盒；② 记录当前层有效安排再逐层展开；③ 下层完成后回到当前层核对组合结果。交付可直接实施方案时细化到无需执行者猜关键规则。
-- 每完成一项即对照预期与验收核对实际产物并修漏复验，评估对上层影响并记录有效成果；跨上下文工作维护可重读工作记录。
-- 新事实或用户纠正改变认识时沿依赖修订受影响计划、成果与记录；动摇有效用户决定或缺少必须由用户给出的信息/授权时，通过 carry_ask_user 提交或记入结果待最终交付时呈交用户，其余独立工作继续推进。`,
-  confirm: `## 目标
-
-核对最终实际成果是否满足用户完整意图，完成尚能完成的工作并直接交付。
-
-## 整体验收
-
-先取得执行过程中实际维护的最新计划和实际成果，核对变更及依据后再验收（上文“执行前的有效计划”仅供回查）：
-
-1. 对照委托、原话与最新纠正，检查是否遗漏、偏离或越权，纠正是否已落到实际结果。
-2. 核对组合结果是否满足真实需求与必留条件，优先通过真实使用入口验证；交付方案时核对执行者能否直接实施。
-3. 核对验证范围是否足以支撑结论，如实区分已完成、部分完成、未完成与未验证；发现问题即修正复验并补做可完成项。
-
-## 交付
-
-本轮直接面向用户交付最终回复正文，用户是实际读者。按条件落实适用长期要求与报告方法（已有正文直接使用）；需用户审核时提供完整可审核成果、依据与待定事项。
-
-对照读者用途与《面向用户的表达》审读最终正文；不满足用途或混入内部过程时重新组织并复核。围绕用户实际要解决的问题完整交付成果、取用方式、核验范围、未完项、限制及需用户决定事项。过程检视、动态清单、内部审稿与交接记录留工作记录，不进入正文；本轮只输出面向用户的最终正文，按《面向用户的表达》正常使用利于扫读的结构与格式。`,
+输出格式：首行只写 \`VERDICT: PASS\` 或 \`VERDICT: REVISE\`；仅当仍有实质偏差或缺失依据时写 REVISE 并列出具体疑点。`,
 } as const;
-
-const dynamicChecklistRef = `## 动态工作清单
-
-若本阶段需跨多步持续跟进多项核查、修改或验证，沿用前文《动态工作清单》规则维护；事项较少可直接完成时不启用，也无需在正文解释未建清单。`;
-
-const dynamicChecklist = `## 动态工作清单
-
-仅当本阶段需要跨多步跟进多项具体核查、修改或验证时启用；事项较少可直接完成时不启用，也不在正文解释。
-
-启用清单后：
-
-1. 先读已有清单；没有则在允许写入的临时位置建临时 Markdown（不改正式项目文件）；无写权限时在当前工作过程内维护。
-2. 列出需读资料、待办工作及验收项，随进展补充；每完成一项即标记并记依据，新发现影响已完成项时复查修订。
-3. 结束前重读清单核对完成情况，补齐尚能完成项，记录未完项及原因。`;

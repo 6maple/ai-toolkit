@@ -196,8 +196,8 @@ export function createWorkflowCommand(dsh: ReturnType<typeof createDshHost>): Ru
         tasks.push(task);
         return task;
       }, command.attachments, [command.instruction,command.relatedTo?'关联委托：'+command.relatedTo+'。通过 carry_tasks 取得实际任务记录及既有交付，结合用户新要求继续。':undefined].filter(Boolean).join('\n\n'));
-      // 原助手直接使用执行确认的正文和会话位置。
-      if (!result) throw new Error('执行确认轮已结束，DSH 未返回正文');
+      // 原助手直接使用工作流返回的终稿正文和会话位置。
+      if (!result) throw new Error('工作流已结束，DSH 未返回正文');
       return { status: 'completed', output: 'delivery', ...result };
     } catch(error){
       if(error instanceof DecisionWait)return {status:'waiting',step:error.phase,reason:error.message,questionIds:error.questionIds,partial:error.partial};

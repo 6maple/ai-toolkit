@@ -1,4 +1,5 @@
-import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session';
+import { pluginRecordOf } from '@deepseek-ai/dsh-session-store';
+import type { appendPluginRecord } from '@deepseek-ai/dsh-session-store';
 import type { SessionEvent } from '@deepseek-ai/dsh-session';
 import type {} from '@deepseek-ai/dsh-commands';
 import type {} from '@deepseek-ai/dsh-jobs';
@@ -10,17 +11,24 @@ import { z } from 'zod';
 import { questionSchema,questionViewSchema } from './questions.mts';
 
 const task = z.object({
-  id: z.string(), parentId: z.string(), role: z.enum(['carry', 'cognition', 'execution']),
+  id: z.string(), parentId: z.string(), role: z.enum(['carry', 'worker', 'reviewer', 'cognition', 'execution']),
   title: z.string(), phase: z.string(), modern: z.boolean().optional(),
 });
 const terminalStatus = z.enum(['completed', 'failed', 'killed']);
-const taskIds = z.object({ cognition: z.string(), execution: z.string() });
-const request = z.object({ seq: z.number(), taskIds, instruction:z.string().optional(), relatedTo:z.string().optional(), sourceCallId:z.string().optional() });
+const taskIds = z.union([
+  z.object({ worker: z.string(), reviewer: z.string() }),
+  z.object({ cognition: z.string(), execution: z.string() }),
+]);
+export function taskIdFor(ids: z.infer<typeof taskIds> | undefined, role: string): string | undefined {
+  if (!ids) return undefined;
+  return (ids as Record<string, string | undefined>)[role];
+}
+const request = z.object({ seq: z.number(), taskIds, instruction:z.string().optional(), relatedTo:z.string().optional(), sourceCallId:z.string().optional(), reusedWorker:z.boolean().optional() });
 const carryStatus = terminalStatus.or(z.literal('interrupted')).or(z.literal('stopped')).or(z.literal('waiting'));
 const deliverySource=z.object({childSessionId:z.string(),turn:z.number(),assistantEventSeq:z.number(),correctionSeq:z.number().optional()});
 const resultSnapshot=z.object({text:z.string(),source:deliverySource});
 const cancelSource=z.object({seq:z.number(),callId:z.string().optional()});
-const correctionView=z.object({seq:z.number(),sourceSeq:z.number(),target:z.enum(['all','cognition','execution']),questionId:z.string().optional()});
+const correctionView=z.object({seq:z.number(),sourceSeq:z.number(),target:z.enum(['all','worker','reviewer','cognition','execution']),questionId:z.string().optional()});
 const entry = z.object({
   commandId: z.string(), title: z.string(), rawInput: z.string(), updatedAt: z.number(),
   phase: z.string(), status: z.union([z.literal('running'), carryStatus]),
@@ -125,11 +133,11 @@ export function foldCarryView(state: State, event: SessionEvent, archive: Readon
     const parsed=questionSchema.safeParse(record.data);
     if(!parsed.success||!Object.hasOwn(entries,parsed.data.commandId))return state;
     const current=entries[parsed.data.commandId],q=parsed.data;
-    if(current.request?.taskIds[q.role]!==q.childId||current.questions?.some(item=>item.id===q.id))return state;
+    if(taskIdFor(current.request?.taskIds,q.role)!==q.childId||current.questions?.some(item=>item.id===q.id))return state;
     return save({...current,updatedAt:event.time,questions:[...(current.questions??[]),{...q,seq:event.seq}]});
   }
   if(record?.type==='plugin:carry/correction'){
-    const parsed=z.object({commandId:z.string(),sourceSeq:z.number(),target:z.enum(['all','cognition','execution']),questionId:z.string().optional()}).safeParse(record.data);
+    const parsed=z.object({commandId:z.string(),sourceSeq:z.number(),target:z.enum(['all','worker','reviewer','cognition','execution']),questionId:z.string().optional()}).safeParse(record.data);
     if(!parsed.success||!Object.hasOwn(entries,parsed.data.commandId))return state;
     const current=entries[parsed.data.commandId];
     const {sourceSeq,target,questionId}=parsed.data;
@@ -167,7 +175,7 @@ export function foldCarryView(state: State, event: SessionEvent, archive: Readon
     next.phase = data.task.phase;
   }
   if(data.kind==='work-result'){
-    if(current.request?.taskIds.execution!==data.result.source.childSessionId)return state;
+    if(taskIdFor(current.request?.taskIds,'execution')!==data.result.source.childSessionId)return state;
     next.workResult=data.result;
   }
   if (data.kind === 'settled') {
@@ -192,7 +200,7 @@ export function readCarryEntries(events: readonly SessionEvent[], archive: Reado
 export async function registerCarryView(ctx: Context, archive: ReadonlyMap<string, ArchivedCarry>) {
   // DSH 折叠完整会话日志。历史查找不受客户端当前加载的消息页限制。
   const view = await ctx.sessionProjections.register({
-    key: 'carryView', stateVersion: 9, stateSchema,
+    key: 'carryView', stateVersion: 10, stateSchema,
     init: (): State => ({ entries: {}, settlements: {} }),
     apply: (state, event) => foldCarryView(state, event, archive),
     wire: { viewSchema: entriesSchema, view: state => state.entries, summary: false },
@@ -233,7 +241,9 @@ export function publishCarryView(command: CarryCommand, event: CarryViewEvent, w
   });
 }
 
-export function taskTitle(role: WorkflowSession['role']) {
+export function taskTitle(role: WorkflowSession['role'] | 'worker' | 'reviewer') {
+  if (role === 'worker') return 'Carry 工作会话';
+  if (role === 'reviewer') return 'Carry 检视会话';
   if (role === 'cognition') return '理解和查证委托';
   if (role === 'execution') return '执行和核验成果';
   return '汇报委托结果';

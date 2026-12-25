@@ -5,7 +5,7 @@ import type { CommandInvocation } from '@deepseek-ai/dsh-commands';
 import type { ContentBlock } from '@deepseek-ai/dsh-llm';
 import type {} from '@deepseek-ai/dsh-jobs';
 import { randomUUID } from 'node:crypto';
-import { createDiagnostics, errorDetails, sessionFields, traceSessionEvent, traceWriter } from './diagnostics.mts';
+import { clearSessionMetrics, createDiagnostics, errorDetails, readSessionMetrics, recordAgentOptions, sessionFields, traceSessionEvent, traceWriter } from './diagnostics.mts';
 import { mkdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
@@ -27,22 +27,73 @@ import { isCarryWorkSession,isOriginalAssistant } from './work-role.mts';
 import { admitCorrection,correctionBlocks,readCorrections } from './corrections.mts';
 import { parseAnswerInput,pendingQuestions,readQuestions,questionsBlockingWait } from './questions.mts';
 import type { CarryCommand } from './types.mts';
-import { publishCarryView, readCarryEntries, registerCarryView, type CarryLogWriter, type Entry } from './carry-view.mts';
+import { publishCarryView, readCarryEntries, registerCarryView, taskIdFor, type CarryLogWriter, type Entry } from './carry-view.mts';
 
 export const name = 'dsh-plugin-carry';
 export const inject = ['agents', 'commands', 'sessions', 'sessionPersistence', 'subagents', 'tools', 'jobs', 'sessionProjections'];
 
 interface CarryConfig { diagnosticsFile?:string; stateFile?: string; memoryRoot?: string; workflowPath?: string; memoryMaintenanceIntervalMs?: number; memoryMaintenanceMaxChars?: number; memoryMaintenanceAutomatic?: boolean; memoryMaintenancePreset?: string; memoryMaintenanceProvider?: string; memoryMaintenanceModel?: string; memoryMaintenancePermissionPreset?:string }
 
+const PLUGIN_RECORD_HOST_PACKAGES = [
+  '@deepseek-ai/dsh-session-store',
+  '@deepseek-ai/dsh-session',
+] as const;
+
+export async function resolveHostPluginRecordWriter(
+  resolveSpec: (specifier: string) => string,
+  loadModule: (url: string) => Promise<Record<string, unknown>> = url => import(url),
+): Promise<CarryLogWriter> {
+  const checked: string[] = [];
+  for (const specifier of PLUGIN_RECORD_HOST_PACKAGES) {
+    let resolvedPath: string;
+    try {
+      resolvedPath = resolveSpec(specifier);
+    } catch {
+      checked.push(`${specifier}(未找到)`);
+      continue;
+    }
+    const mod = await loadModule(pathToFileURL(resolvedPath).href);
+    if (typeof mod.appendPluginRecord === 'function') return mod.appendPluginRecord as CarryLogWriter;
+    checked.push(`${specifier}(缺少 appendPluginRecord)`);
+  }
+  throw new Error(`Carry 插件启动失败：无法从宿主解析 appendPluginRecord（已检查: ${checked.join(', ')}）`);
+}
+
+/** 严格遵循 SKILL.md“全程复用同一个子代理”：从同一父会话的已完成委托中找到最近可复用的空闲 worker。 */
+export function findReusableWorkerId(entries: Record<string, Entry>, currentCommandId: string): SessionId | undefined {
+  const busyWorkers = new Set<string>();
+  for (const entry of Object.values(entries)) {
+    if (entry.commandId === currentCommandId) continue;
+    if (entry.status === 'running' || entry.status === 'waiting') {
+      const workerId = taskIdFor(entry.request?.taskIds, 'worker');
+      if (workerId) busyWorkers.add(workerId);
+    }
+  }
+  let best: { workerId: string; seq: number; updatedAt: number } | undefined;
+  for (const entry of Object.values(entries)) {
+    if (entry.commandId === currentCommandId || entry.status !== 'completed') continue;
+    const workerId = taskIdFor(entry.request?.taskIds, 'worker');
+    if (!workerId || busyWorkers.has(workerId)) continue;
+    const seq = entry.request?.seq ?? -1;
+    const updatedAt = entry.updatedAt ?? 0;
+    if (!best || seq > best.seq || (seq === best.seq && updatedAt > best.updatedAt)) {
+      best = { workerId, seq, updatedAt };
+    }
+  }
+  return best?.workerId as SessionId | undefined;
+}
+
 export async function apply(ctx: Context, config: CarryConfig = {}) {
-  // 从宿主启动入口定位会话模块。链接开发时可能同时装有另一份仅供类型检查的 DSH 依赖。
+  // 从宿主启动入口定位会话写入函数：DSH >= 0.3.0-rc.1 位于 @deepseek-ai/dsh-session-store，旧版位于 @deepseek-ai/dsh-session。
   const requireHost = createRequire(process.argv[1] ? resolve(process.argv[1]) : import.meta.url);
-  const sessionModule = pathToFileURL(requireHost.resolve('@deepseek-ai/dsh-session')).href;
-  const { appendPluginRecord }: typeof import('@deepseek-ai/dsh-session') = await import(sessionModule);
+  const appendPluginRecord = await resolveHostPluginRecordWriter(specifier => requireHost.resolve(specifier));
   return installCarry(ctx, config, appendPluginRecord);
 }
 
 export async function installCarry(ctx: Context, config: CarryConfig, appendRecord: CarryLogWriter) {
+  if (typeof appendRecord !== 'function') {
+    throw new TypeError('Carry 插件启动失败：宿主未提供可用的 appendPluginRecord 函数');
+  }
   const home = resolve(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'));
   config={...config,memoryRoot:resolve(config.memoryRoot ?? process.env.CARRY_BRAIN_ROOT ?? join(homedir(),'.carry-brain'))};
   const database = resolve(config.stateFile ?? join(home, 'storages', name, 'runs.sqlite'));
@@ -62,7 +113,7 @@ export async function installCarry(ctx: Context, config: CarryConfig, appendReco
   const readEntries = (session: Session) => projection?.stateOf(session).entries ?? readCarryEntries(session.snapshotEvents(), journal.historyArchive());
   // 把 DSH 服务和消息构造函数交给适配层，用来管理会话、发送消息和读回执。
   const host = createDshHost(ctx, { store, createUserMessage, journal, writeRecord, readEntries, memoryRoot: config.memoryRoot,memoryActions:()=>maintenance,trace });
-  // 新委托走两个 Agent 各四轮。旧快照保留原引擎。
+  // 新委托走 worker 与独立只读 reviewer 双会话；旧快照保留原引擎。
   const legacy = createCarry({ host, store, configPath: config.workflowPath });
   const saved = resumeSavedWorkflow(host, journal, writeRecord);
   const sequence = createWorkflowCommand(host);
@@ -87,13 +138,22 @@ export async function installCarry(ctx: Context, config: CarryConfig, appendReco
       return;
     }
     command.signal.throwIfAborted();
-    const existing = readEntries(command.parent.session)[command.commandId]?.request;
-    if (existing) command.taskIds = existing.taskIds as NonNullable<typeof command.taskIds>;
-    else {
-      command.taskIds = { cognition: randomUUID() as SessionId, execution: randomUUID() as SessionId };
+    const entries = readEntries(command.parent.session);
+    const existing = entries[command.commandId]?.request;
+    if (existing) {
+      command.taskIds = existing.taskIds as NonNullable<typeof command.taskIds>;
+      if (existing.reusedWorker) command.reusedWorker = true;
+    } else {
+      const reusableCandidate = findReusableWorkerId(entries, command.commandId);
+      const reusableStored = reusableCandidate
+        ? await ctx.sessionPersistence.stat(reusableCandidate, { signal: command.signal }).catch(() => undefined)
+        : undefined;
+      const reusableWorker = reusableStored?.header.parentSession === command.parent.id ? reusableCandidate : undefined;
+      command.taskIds = { worker: reusableWorker ?? randomUUID() as SessionId, reviewer: randomUUID() as SessionId };
+      if (reusableWorker) command.reusedWorker = true;
       // DSH 会话同时保留原命令、附件引用及任务身份，刷新后才返回受理回执。
       publishCarryView(command, { kind: 'input', content: [...(command.attachments ?? [])],
-        rawInput:command.rawInput, request: { seq: command.commandSeq, taskIds: command.taskIds, ...(command.instruction!==undefined?{instruction:command.instruction}:{}), ...(command.relatedTo!==undefined?{relatedTo:command.relatedTo}:{}), ...(command.sourceCallId!==undefined?{sourceCallId:command.sourceCallId}:{}) } }, writeRecord);
+        rawInput:command.rawInput, request: { seq: command.commandSeq, taskIds: command.taskIds, ...(command.reusedWorker?{reusedWorker:true}:{}), ...(command.instruction!==undefined?{instruction:command.instruction}:{}), ...(command.relatedTo!==undefined?{relatedTo:command.relatedTo}:{}), ...(command.sourceCallId!==undefined?{sourceCallId:command.sourceCallId}:{}) } }, writeRecord);
     }
     if (!await ctx.sessions.flush(command.parent.session)) {trace('delegation.persist.failed',{sessionId:command.parent.id,commandId:command.commandId});throw new Error('DSH 未确认 Carry 委托已保存');}
     trace('delegation.persist.confirmed',{sessionId:command.parent.id,commandId:command.commandId,taskIds:command.taskIds});
@@ -101,13 +161,15 @@ export async function installCarry(ctx: Context, config: CarryConfig, appendReco
   const ingress=makeCommandIngress(jobs.submit,persist);
   const assistant=createAssistantIngress({ctx,enabled:config.workflowPath===undefined,memoryRoot:config.memoryRoot,signal:lifetime.signal,
     readEntries:agent=>readEntries(agent.session),persist,submit:jobs.submit,
-    remember:maintenance.submitExplicit,memorySubmitted:(owner,seq)=>!!maintenance.explicitRequest(owner,seq),writeRecord,
+    remember:maintenance.submitExplicit,writeRecord,
     notifyCorrection,cancelInactive});
   async function notifyCorrection(agent:Agent,entry:Entry,row:ReturnType<typeof readCorrections>[number],signal:AbortSignal){
     if(!entry.request)return;
-    for(const role of ['cognition','execution'] as const){
-      if(role==='cognition'&&(row.target==='execution'||entry.tasks.find(t=>t.role==='cognition')?.phase==='认知准备'))continue;
-      const target=ctx.agents.get(entry.request.taskIds[role] as SessionId);
+    for(const role of ['worker','reviewer'] as const){
+      if((role==='worker'&&row.target==='reviewer')||(role==='reviewer'&&row.target==='worker'))continue;
+      const id=taskIdFor(entry.request.taskIds,role);
+      if(!id)continue;
+      const target=ctx.agents.get(id as SessionId);
       if(target?.status==='running'&&target.session.header.parentSession===agent.id){
         target.inject(createUserMessage({source:{kind:'carry-correction',seq:row.seq},content:correctionBlocks([row])}));
       }
@@ -130,6 +192,7 @@ export async function installCarry(ctx: Context, config: CarryConfig, appendReco
       commandSeq: request.seq as SessionSeq, commandId: entry.commandId as CommandInvocation['commandId'],
       rawInput: entry.rawInput, attachments: entry.content as ContentBlock[],instruction:request.instruction,relatedTo:request.relatedTo,sourceCallId:request.sourceCallId,
       taskIds: request.taskIds as NonNullable<ReturnType<typeof bindCommand>['taskIds']>,
+      ...(request.reusedWorker ? { reusedWorker: true } : {}),
     });
   }
   async function cancelInactive(agent:Agent,commandId:string,sourceSeq:number,signal:AbortSignal,callId?:string){
@@ -195,6 +258,7 @@ export async function installCarry(ctx: Context, config: CarryConfig, appendReco
     add(ctx.on('session/event', ingress.observe));
     add(ctx.on('session/event',assistant.observe));
     add(ctx.on('session/event',(session,event)=>{
+      host.observeSessionEvent(session,event);
       if(traceAgent(session)){traceSessions.add(session.id);traceSessionEvent(trace,session,event);}
     }));
     add(ctx.on('agent/error',({agent,turn,step,error})=>{
@@ -207,7 +271,12 @@ export async function installCarry(ctx: Context, config: CarryConfig, appendReco
     add(ctx.on('agent/inbox/discarded', host.observeDiscard));
     // 创建或恢复子会话时，挂载属于该委托的共享工具。
     add(ctx.on('agent/created', async ({ agent }) => {
-      if(tracePublishedAgent(agent)){traceSessions.add(agent.id);trace('agent.created',{...sessionFields(agent.session),provider:agent.options?.provider,model:agent.options?.model});}
+      recordAgentOptions(agent.id, agent.options);
+      if(tracePublishedAgent(agent)){
+        traceSessions.add(agent.id);
+        const reasoningEffort = readSessionMetrics(agent.id)?.reasoningEffort;
+        trace('agent.created',{...sessionFields(agent.session),provider:agent.options?.provider,model:agent.options?.model,...(reasoningEffort?{reasoningEffort}:{})});
+      }
       await assistant.attach(agent);
       attachContext(agent);
       showInterruptions(agent);
@@ -218,12 +287,14 @@ export async function installCarry(ctx: Context, config: CarryConfig, appendReco
     add(ctx.on('agent/disposed', ({ agent }) => {
       if(traceAgent(agent.session))trace('agent.disposed',sessionFields(agent.session));
       traceSessions.delete(agent.id);
+      clearSessionMetrics(agent.id);
       assistant.detach(agent);
       scoped.get(agent)?.();
       scoped.delete(agent);
     }));
     // 插件热加载时，也给已经存在的 Carry 子会话补上工具。
     for (const agent of ctx.agents.list()) {
+      recordAgentOptions(agent.id, agent.options);
       if(tracePublishedAgent(agent))traceSessions.add(agent.id);
       await assistant.attach(agent);
       attachContext(agent);

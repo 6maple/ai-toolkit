@@ -36,5 +36,5 @@ export function registerTaskRemember(ctx:Context,agent:Agent,command:CarryComman
       const result=await memory.submitExplicit(command.parent,JSON.stringify([command.sessionId,source.seq]),source.text,note);
       return {text:'记忆请求 '+result.id+'；实际状态：'+result.state+(result.report?'\n实际维护报告：'+result.report:'')};
     },
-  },{when:({agent:caller})=>caller===agent&&!command.signal.aborted&&choices().length>0});
+  });
 }

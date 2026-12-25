@@ -1,9 +1,9 @@
+import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { Context } from '@deepseek-ai/cordis';
-import type { ToolRegistrationOptions } from '@deepseek-ai/dsh-tools';
 import type { CarryCommand } from './types.mts';
 import type { Entry } from './carry-view.mts';
 
-export function registerCarryTasks(ctx: Context, command: CarryCommand|undefined, readEntries: () => Record<string, Entry>, options?:ToolRegistrationOptions) {
+export function registerCarryTasks(ctx: Context, command: CarryCommand|undefined, readEntries: () => Record<string, Entry>, allow?: (caller: Agent | undefined) => boolean) {
   return ctx.tools.register({
     name: 'carry_tasks',
     description: '查看当前助手会话中的 Carry 委托及任务状态。详情传 commandId，继续翻页时将上一页的 nextBefore 传入 before。',
@@ -23,6 +23,7 @@ export function registerCarryTasks(ctx: Context, command: CarryCommand|undefined
     },
     async execute(args, execution) {
       execution.signal.throwIfAborted();
+      if (allow && !allow(execution.agent)) throw new Error('当前调用不能查看委托任务');
       const roster = readEntries();
       const commandId = args && typeof args === 'object' && 'commandId' in args && typeof args.commandId === 'string'
         ? args.commandId : undefined;
@@ -44,5 +45,5 @@ export function registerCarryTasks(ctx: Context, command: CarryCommand|undefined
       }));
       return { text: JSON.stringify({ tasks, nextBefore }) };
     },
-  }, options);
+  });
 }

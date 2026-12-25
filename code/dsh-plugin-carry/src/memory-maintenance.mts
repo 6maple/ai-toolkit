@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { Service, type Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
-import { pluginRecordOf,type SessionId,type SessionEvent } from '@deepseek-ai/dsh-session';
+import type { SessionId, SessionEvent } from '@deepseek-ai/dsh-session';
+import { pluginRecordOf } from '@deepseek-ai/dsh-session-store';
 import { buildMemoryBatch, validateSource, type MemoryBatch,type MemorySource, type Positions } from './memory-materials.mts';
 import { collectMemorySources } from './memory-sources.mts';
 import { hasCarryWorkMarker,isOriginalAssistant } from './work-role.mts';

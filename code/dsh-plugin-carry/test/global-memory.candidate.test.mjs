@@ -20,8 +20,8 @@ async function fixture(t){
 }
 async function finishFixture(t){
   const f=await fixture(t),agent={id:'maintenance'},other={id:'other'};
-  let definition,when,disposed=false,concluded=false;
-  const controller=registerMemoryFinish({tools:{register(tool,options){definition=tool;when=options.when;return ()=>{disposed=true;};}}},agent,f.scope);
+  let definition,disposed=false,concluded=false;
+  const controller=registerMemoryFinish({tools:{register(tool){definition=tool;return ()=>{disposed=true;};}}},agent,f.scope);
   const signal=new AbortController().signal;
   const ctx={agent,signal,modelSelection:{provider:'fixture',model:'fixture'}};
   const execution={agent,signal,callId:'finish',concludeTurn(){concluded=true;}};
@@ -33,23 +33,22 @@ async function finishFixture(t){
     event(1,'tool/result',{turn:3,step:1,message:{toolCallId:'finish',isError:false},meta:definition.output.presentationMeta(input,value)}),
     event(2,'turn/end',{turn:3,reason:{kind:'completed'}})
   ];}
-  return {...f,controller,agent,other,ctx,execution,args,enter,submit,event,definition,when,isDisposed:()=>disposed};
+  return {...f,controller,agent,other,ctx,execution,args,enter,submit,event,definition,isDisposed:()=>disposed};
 }
-test('finish is admitted only for exact maintenance Agent in M3 and disappears after submission',async t=>{
+test('finish is admitted only for exact maintenance Agent in M3 and rejects duplicate submission',async t=>{
   const f=await finishFixture(t);
-  assert.equal(f.when(f.ctx),false);
-  f.controller.enter(1);assert.equal(f.when(f.ctx),false);
   await assert.rejects(f.definition.execute(f.args,f.execution),/不能提交/);
-  f.controller.enter(2);assert.equal(f.when(f.ctx),false);
-  f.controller.enter(3);assert.equal(f.when(f.ctx),true);
-  assert.equal(f.when({...f.ctx,agent:f.other}),false);
+  f.controller.enter(1);
+  await assert.rejects(f.definition.execute(f.args,f.execution),/不能提交/);
+  f.controller.enter(2);
+  await assert.rejects(f.definition.execute(f.args,f.execution),/不能提交/);
+  f.controller.enter(3);
   await assert.rejects(f.definition.execute(f.args,{...f.execution,agent:f.other}),/不能提交/);
   await assert.rejects(f.definition.execute({status:'invalid',report:'x'},f.execution),/请提交/);
   const events=await f.submit();
-  assert.equal(f.when(f.ctx),false);
   assert.deepEqual(await f.controller.result(events,3),f.args);
   await assert.rejects(f.definition.execute(f.args,f.execution),/不能提交/);
-  f.controller.dispose();assert.ok(f.isDisposed());assert.equal(f.when(f.ctx),false);
+  f.controller.dispose();assert.ok(f.isDisposed());
 });
 test('text alone or unsuccessful actual result cannot complete maintenance',async t=>{
   const f=await finishFixture(t);f.enter();

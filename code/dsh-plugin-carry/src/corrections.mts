@@ -1,13 +1,14 @@
-import { pluginRecordOf, type SessionEvent } from '@deepseek-ai/dsh-session';
+import type { SessionEvent } from '@deepseek-ai/dsh-session';
+import { pluginRecordOf } from '@deepseek-ai/dsh-session-store';
 import type { ContentBlock } from '@deepseek-ai/dsh-llm';
 import type { TaskRole } from './workflow.mts';
 import type { CarryCommand } from './types.mts';
 import { z } from 'zod';
 import type { Agent } from '@deepseek-ai/dsh-agent';
-import type { Entry,CarryLogWriter } from './carry-view.mts';
+import { taskIdFor, type Entry, type CarryLogWriter } from './carry-view.mts';
 import { correctionContent,readQuestions } from './questions.mts';
 
-const correction=z.object({commandId:z.string(),sourceSeq:z.number().int().nonnegative(),target:z.enum(['all','cognition','execution']),callId:z.string().optional(),questionId:z.string().optional()});
+const correction=z.object({commandId:z.string(),sourceSeq:z.number().int().nonnegative(),target:z.enum(['all','worker','reviewer','cognition','execution']),callId:z.string().optional(),questionId:z.string().optional()});
 export type Correction=z.infer<typeof correction>;
 declare module '@deepseek-ai/dsh-session' {
   interface PluginRecordMap {'plugin:carry/correction':Correction}
@@ -25,7 +26,7 @@ export function readCorrections(events:readonly SessionEvent[],commandId:string,
     const parsed=correction.safeParse(record.data);
     if(!parsed.success)throw new Error('无法验证已保存的纠正记录');
     const row=parsed.data;
-    if(row.commandId!==commandId||role==='cognition'&&row.target==='execution')continue;
+    if(row.commandId!==commandId||(role==='worker'&&row.target==='reviewer')||(role==='reviewer'&&row.target==='worker'))continue;
     const original=events.find(e=>e.seq===row.sourceSeq);
     if(!original||original.seq>=event.seq)throw new Error('纠正原话不可取得');
     const question=row.questionId?(questions??=readQuestions(events,commandId)).find(q=>q.id===row.questionId):undefined;
@@ -54,7 +55,7 @@ export async function admitCorrection({agent,entry,sourceSeq,target,questionId,c
   const content=correctionContent(source,questionId);
   if(!content.some(b=>b.type!=='text'||b.text.trim()))throw new Error('缺少实际用户答复或纠正');
   const question=questionId?readQuestions(events,entry.commandId).find(q=>q.id===questionId):undefined;
-  if(questionId&&(!question||sourceSeq<=question.seq||entry.request.taskIds[question.role]!==question.childId))throw new Error('所选问题不属于本委托或答复来源不成立');
+  if(questionId&&(!question||sourceSeq<=question.seq||taskIdFor(entry.request.taskIds,question.role)!==question.childId))throw new Error('所选问题不属于本委托或答复来源不成立');
   if(question){
     if(target!==undefined&&target!==question.role)throw new Error('答复范围与实际提问任务不一致');
     target=question.role;

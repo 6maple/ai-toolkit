@@ -43,7 +43,7 @@ export function registerMemoryFinish(ctx:Context, agent:Agent, scope:MemoryScope
       exec.concludeTurn();
       return result;
     },
-  },{when:({agent:current})=>current===agent&&phase===3&&!submitted});
+  });
   return {
     enter(step:number){if(step!==phase+1||step>3)throw new Error('维护阶段顺序无效');phase=step;},
     async result(events:readonly SessionEvent[],turn:number):Promise<MaintenanceReport>{

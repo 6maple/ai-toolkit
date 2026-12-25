@@ -19,11 +19,11 @@ function fixture(){
     append(type,data,ignorable){const seq=events.length;events.push({seq,time:seq+1,type,data,ignorable});return seq;}};
   const agent={id:session.id,session};
   const lifetime=new AbortController();
-  const command=bindCommand(agent,lifetime.signal,{commandId:'work',commandSeq:0,rawInput:'真实委托',attachments:[],taskIds:{cognition:'c',execution:'e'}});
+  const command=bindCommand(agent,lifetime.signal,{commandId:'work',commandSeq:0,rawInput:'真实委托',attachments:[],taskIds:{worker:'w',reviewer:'r'}});
   const writeRecord=(s,type,data)=>s.append(type,data,true);
   session.append('user/message',{id:'initial',source:{kind:'user'},content:[{type:'text',text:'真实委托'}]});
   publishCarryView(command,{kind:'input',rawInput:'真实委托',content:[],request:{seq:0,taskIds:command.taskIds}},writeRecord);
-  const question=(id,role='execution')=>{const row={id,commandId:command.commandId,childId:command.taskIds[role],role,phase:3,callId:id,question:'问题 '+id};writeRecord(session,'plugin:carry/question',row);return row;};
+  const question=(id,role='worker')=>{const row={id,commandId:command.commandId,childId:command.taskIds[role],role,phase:2,callId:id,question:'问题 '+id};writeRecord(session,'plugin:carry/question',row);return row;};
   const entry=()=>readCarryEntries(events)[command.commandId];
   const message=(text,kind='user')=>session.append('user/message',{id:'u'+events.length,source:{kind},content:[{type:'text',text}]});
   const answer=(questionId,sourceSeq,target)=>admitCorrection({agent,entry:entry(),questionId,sourceSeq,target,writeRecord,flush:async()=>true});
@@ -31,12 +31,12 @@ function fixture(){
 }
 test('multiple pending questions use actual source and target; answers remain separate and idempotent',async()=>{
   const f=fixture();
-  f.question('q1','cognition');f.question('q2');
+  f.question('q1','reviewer');f.question('q2');
   const fake=f.message('模型自己同意','carry-step');
   await assert.rejects(f.answer('q1',fake),/无法取得/);
   const real=f.message('第一个按方案A；第二个拒绝');
   await assert.rejects(f.answer('foreign',real),/不属于本委托/);
-  await assert.rejects(f.answer('q1',real,'execution'),/范围.*不一致/);
+  await assert.rejects(f.answer('q1',real,'worker'),/范围.*不一致/);
   const one=await f.answer('q1',real);
   const retry=await f.answer('q1',real);
   assert.equal(one.seq,retry.seq);
@@ -46,8 +46,8 @@ test('multiple pending questions use actual source and target; answers remain se
   await assert.rejects(f.answer('q1',later),/已有实际答复/);
   await f.answer('q2',real);
   assert.equal(pendingQuestions(f.events,'work').length,0);
-  assert.deepEqual(readCorrections(f.events,'work','cognition').map(r=>r.questionId),['q1']);
-  assert.deepEqual(readCorrections(f.events,'work','execution').map(r=>r.questionId),['q1','q2']);
+  assert.deepEqual(readCorrections(f.events,'work','reviewer').map(r=>r.questionId),['q1']);
+  assert.deepEqual(readCorrections(f.events,'work','worker').map(r=>r.questionId),['q2']);
   assert.equal(readQuestions(f.events,'work').length,2);
   assert.equal(parseAnswerInput('q1   缩进\n末尾  ').text,'  缩进\n末尾  ');
 });
@@ -85,67 +85,60 @@ test('reply at the waiting settlement boundary cannot launch a second execution 
     assert.equal(executions,2);
   }finally{finishFlush.resolve();f.lifetime.abort();await runtime.drain();}
 });
-test('actual rc5 tool registry masks inherited native ask only in work scope and gates Carry ask by stage',async()=>{
+test('actual 0.3.0-rc.4 tool registry masks inherited native ask only in work scope and gates Carry ask by stage',async()=>{
   const f=fixture(),root=new Context();
   const prompt=root.plugin(ctx=>ctx.reflect.provide('systemPrompt',{tools(){}}));
-  let toolFiber,dep,scope,otherScope,disposeAsk,disposeNative;
+  let toolFiber,dep,scope,otherScope,disposeAsk,disposeNative,unsetRoot;
+  const makeRoot=()=>{const inc=new Set(),ent=new Map();return {register(tool){ent.set(tool.name,tool);return()=>ent.delete(tool.name);},include(r){inc.add(r);return()=>inc.delete(r);},get(n,s){if(ent.has(n))return ent.get(n);for(const r of inc){const x=r.get(n,s);if(x)return x;}},getAll(s){const m=new Map(ent);for(const r of inc)for(const t of r.getAll(s))m.set(t.name,t);return [...m.values()];}};};
   try{
     await prompt;toolFiber=root.plugin(ToolsService);await toolFiber;
     const require=createRequire(import.meta.url);
     const resolveScope=createRequire(require.resolve('@deepseek-ai/dsh-tools')).resolve('@deepseek-ai/dsh-scope');
     const {createScope}=await import(pathToFileURL(resolveScope).href);
     let injected;dep=root.inject(['tools','systemPrompt'],ctx=>{injected=ctx;});await dep;
+    unsetRoot=injected.tools.setRoot(makeRoot());
     disposeNative=injected.tools.register({name:'ask_user_question',description:'native',parameters:{type:'object',properties:{}},output:{schema:{type:'object',properties:{}},render(){return[];}},execute(){return {};}});
     const child={id:'e',session:{header:{parentSession:f.agent.id}}},other={id:'other'};
     scope=createScope(injected,child);otherScope=createScope(injected,other);
     let stage=0;
-    disposeAsk=registerTaskQuestion(scope.ctx,child,f.command,'execution',()=>stage,()=>stage>0,f.writeRecord,async()=>true);
-    async function visible(agent){
-      const set=await injected.tools.resolve({agent,signal:f.lifetime.signal,modelSelection:{provider:'fixture',model:'fixture'}});
-      try{return injected.tools.schemas(agent,set).map(s=>s.name).filter(name=>name.includes('ask_user')).sort();}
-      finally{set.dispose();}
-    }
-    assert.deepEqual(await visible(child),[]);
-    stage=1;
-    assert.deepEqual(await visible(child),['carry_ask_user']);
-    assert.deepEqual(await visible(other),['ask_user_question']);
-    stage=0;
-    assert.deepEqual(await visible(child),[]);
+    disposeAsk=registerTaskQuestion(scope.ctx,child,f.command,'worker',()=>stage,()=>stage>0,f.writeRecord,async()=>true);
+    const visible=agent=>injected.tools.getAll(agent).map(s=>s.name).filter(name=>name.includes('ask_user')).sort();
+    assert.deepEqual(visible(child),['carry_ask_user']);
+    assert.deepEqual(visible(other),['ask_user_question']);
+    await assert.rejects(injected.tools.get('carry_ask_user',child).execute({question:'早'},{agent:child,signal:f.lifetime.signal,callId:'c0'}),/不能向原助手提交/);
     disposeAsk();disposeAsk=undefined;
-    assert.deepEqual(await visible(child),['ask_user_question']);
-  }finally{disposeAsk?.();disposeNative?.();await scope?.dispose();await otherScope?.dispose();await dep?.dispose();await toolFiber?.dispose();await prompt.dispose();f.lifetime.abort();}
+    assert.deepEqual(visible(child),['ask_user_question']);
+  }finally{disposeAsk?.();disposeNative?.();unsetRoot?.();await scope?.dispose();await otherScope?.dispose();await dep?.dispose();await toolFiber?.dispose();await prompt.dispose();f.lifetime.abort();}
 });
-test('ancestor preset scope tools (not global) are masked in work scope and edit/write stay hidden for cognition',async()=>{
+test('ancestor preset scope tools (not global) are masked in work scope and restrict hides inherited tools',async()=>{
   const f=fixture(),root=new Context();
   const prompt=root.plugin(ctx=>ctx.reflect.provide('systemPrompt',{tools(){}}));
-  let toolFiber,dep,presetScope,cognitionScope,otherScope,disposeAsk,disposeCognitionEdit,disposeCognitionWrite;
+  let toolFiber,dep,presetScope,reviewerScope,otherScope,disposeAsk,disposeReviewerEdit,disposeReviewerWrite,unsetRoot;
   const disposes=[];
+  const makeRoot=()=>{const inc=new Set(),ent=new Map();return {register(tool){ent.set(tool.name,tool);return()=>ent.delete(tool.name);},include(r){inc.add(r);return()=>inc.delete(r);},get(n,s){if(ent.has(n))return ent.get(n);for(const r of inc){const x=r.get(n,s);if(x)return x;}},getAll(s){const m=new Map(ent);for(const r of inc)for(const t of r.getAll(s))m.set(t.name,t);return [...m.values()];}};};
   try{
     await prompt;toolFiber=root.plugin(ToolsService);await toolFiber;
     const require=createRequire(import.meta.url);
     const resolveScope=createRequire(require.resolve('@deepseek-ai/dsh-tools')).resolve('@deepseek-ai/dsh-scope');
     const {createScope,bindScopeParent}=await import(pathToFileURL(resolveScope).href);
     let injected;dep=root.inject(['tools','systemPrompt'],ctx=>{injected=ctx;});await dep;
-    const presetAgent={id:'preset'},child={id:'c',session:{header:{parentSession:f.agent.id}}},other={id:'other'};
+    unsetRoot=injected.tools.setRoot(makeRoot());
+    const presetAgent={id:'preset'},child={id:'r',session:{header:{parentSession:f.agent.id}}},other={id:'other'};
     presetScope=createScope(injected,presetAgent);
-    cognitionScope=createScope(injected,child);
+    reviewerScope=createScope(injected,child);
     otherScope=createScope(injected,other);
     bindScopeParent(child,presetAgent);
     bindScopeParent(other,presetAgent);
     for(const name of ['ask_user_question','edit','write','read']){
       disposes.push(presetScope.ctx.tools.register({name,description:name,parameters:{type:'object',properties:{}},output:{schema:{type:'object',properties:{}},render(){return[];}},execute(){return {};}}));
     }
-    assert.equal(cognitionScope.ctx.tools.get('ask_user_question'),undefined);
-    assert.ok(cognitionScope.ctx.tools.get('ask_user_question',child));
-    disposeAsk=registerTaskQuestion(cognitionScope.ctx,child,f.command,'cognition',()=>2,()=>true,f.writeRecord,async()=>true);
-    if(cognitionScope.ctx.tools.get('edit',child))disposeCognitionEdit=cognitionScope.ctx.tools.restrict({deny:['edit']});
-    if(cognitionScope.ctx.tools.get('write',child))disposeCognitionWrite=cognitionScope.ctx.tools.restrict({deny:['write']});
-    async function visible(agent){
-      const set=await injected.tools.resolve({agent,signal:f.lifetime.signal,modelSelection:{provider:'fixture',model:'fixture'}});
-      try{return injected.tools.schemas(agent,set).map(s=>s.name).sort();}
-      finally{set.dispose();}
-    }
-    assert.deepEqual(await visible(child),['carry_ask_user','read']);
-    assert.deepEqual(await visible(other),['ask_user_question','edit','read','write']);
-  }finally{disposeCognitionWrite?.();disposeCognitionEdit?.();disposeAsk?.();for(const d of disposes)d();await otherScope?.dispose();await cognitionScope?.dispose();await presetScope?.dispose();await dep?.dispose();await toolFiber?.dispose();await prompt.dispose();f.lifetime.abort();}
+    assert.equal(reviewerScope.ctx.tools.get('ask_user_question'),undefined);
+    assert.ok(reviewerScope.ctx.tools.get('ask_user_question',child));
+    disposeAsk=registerTaskQuestion(reviewerScope.ctx,child,f.command,'reviewer',()=>2,()=>true,f.writeRecord,async()=>true);
+    if(reviewerScope.ctx.tools.get('edit',child))disposeReviewerEdit=reviewerScope.ctx.tools.restrict({deny:['edit']});
+    if(reviewerScope.ctx.tools.get('write',child))disposeReviewerWrite=reviewerScope.ctx.tools.restrict({deny:['write']});
+    const visible=agent=>injected.tools.getAll(agent).map(s=>s.name).sort();
+    assert.deepEqual(visible(child),['carry_ask_user','read']);
+    assert.deepEqual(visible(other),['ask_user_question','edit','read','write']);
+  }finally{disposeReviewerWrite?.();disposeReviewerEdit?.();disposeAsk?.();for(const d of disposes)d();unsetRoot?.();await otherScope?.dispose();await reviewerScope?.dispose();await presetScope?.dispose();await dep?.dispose();await toolFiber?.dispose();await prompt.dispose();f.lifetime.abort();}
 });

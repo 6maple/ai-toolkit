@@ -1,7 +1,8 @@
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { MessageId } from '@deepseek-ai/dsh-llm';
 import type { Context } from '@deepseek-ai/cordis';
-import { pluginRecordOf, type SessionEvent } from '@deepseek-ai/dsh-session';
+import type { SessionEvent } from '@deepseek-ai/dsh-session';
+import { pluginRecordOf } from '@deepseek-ai/dsh-session-store';
 import type { Receipt, SettledTurn } from './types.mts';
 import { readTurnResult } from './runtime.mts';
 import type { CarryLogWriter } from './carry-view.mts';
@@ -15,11 +16,18 @@ export function isOrdinaryWorkInput(source:{kind:string}):boolean {
   return source.kind==='user'||source.kind==='retry';
 }
 
+/** Return events belonging to this session after any fork seed boundary (`session/end-seed`). */
+export function ownSessionEvents(events: readonly SessionEvent[]): readonly SessionEvent[] {
+  const endSeedIndex = events.findLastIndex(event => event.type === 'session/end-seed');
+  return endSeedIndex >= 0 ? events.slice(endSeedIndex + 1) : events;
+}
+
 /** Read the final actual turn of this stage, bounded by the next phase input. */
 export function readStageResult(events: readonly SessionEvent[], receipt: Receipt): SettledTurn {
+  const ownEvents = ownSessionEvents(events);
   let phaseFound=false, activeTurn:number|undefined, lastMessage:MessageId|undefined;
   let lastTurn:number|undefined, ended=false, correctionSeq=-1;
-  for (const event of events) {
+  for (const event of ownEvents) {
     if (event.type==='turn/start') {
       if (phaseFound) {lastMessage=undefined;lastTurn=event.data.turn;ended=false;}
       activeTurn=event.data.turn;
@@ -51,13 +59,13 @@ export function readStageResult(events: readonly SessionEvent[], receipt: Receip
     }
   }
   if(!phaseFound||!ended||lastMessage===undefined)return {status:'waiting',reason:'阶段最后工作轮未确认结束'};
-  const result=readTurnResult(events,{childId:receipt.childId,messageId:lastMessage,claimedTurn:lastTurn});
+  const result=readTurnResult(ownEvents,{childId:receipt.childId,messageId:lastMessage,claimedTurn:lastTurn});
   return result.status==='completed'?{...result,value:{...result.value,source:{...result.value.source,correctionSeq}}}:result;
 }
 
 /** Recovery may reuse only a stage with a persisted completion cut. */
 export function readSavedStage(events:readonly SessionEvent[],receipt:Receipt):SettledTurn|undefined {
-  const record=events.map(pluginRecordOf).findLast(r=>r?.type==='plugin:carry/stage-settled'&&
+  const record=ownSessionEvents(events).map(pluginRecordOf).findLast(r=>r?.type==='plugin:carry/stage-settled'&&
     typeof r.data==='object'&&r.data!==null&&'messageId' in r.data&&r.data.messageId===receipt.messageId);
   if(!record)return undefined;
   const data=record.data as Partial<StageCut>;

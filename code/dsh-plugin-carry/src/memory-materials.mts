@@ -1,5 +1,5 @@
 import type { SessionEvent } from '@deepseek-ai/dsh-session';
-import { pluginRecordOf } from '@deepseek-ai/dsh-session';
+import { pluginRecordOf } from '@deepseek-ai/dsh-session-store';
 
 export type Position = { seq: number; offset: number };
 export type Positions = Record<string, Position>;
