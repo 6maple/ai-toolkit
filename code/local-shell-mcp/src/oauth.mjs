@@ -14,6 +14,8 @@ const REGISTER_WINDOW_MS = 60 * 60 * 1000;
 const REGISTER_MAX = 30;
 const MAX_ACTION_BODY = 64 * 1024;
 const SCOPE = 'local-shell';
+const GOOGLE_REDIRECT_HOST_PATTERN = /^oauth-redirect(?:-[a-z0-9]+)?\.googleusercontent\.com$/i;
+const GOOGLE_USER_BOUND_REDIRECT_PATH_PATTERN = /^\/(r|a)\/user_bound_custom-mcp-[A-Za-z0-9._~-]+$/;
 
 export class OAuthHttpError extends Error {
   constructor(status, code, description) {
@@ -70,13 +72,37 @@ function allowedRedirect(raw) {
   if (u.hash) return false;
   const host = u.hostname.toLowerCase();
   if (u.protocol === 'https:' && host === 'gemini.google.com') return true;
-  if (u.protocol === 'https:' && /^oauth-redirect(?:-[a-z0-9]+)?\.googleusercontent\.com$/i.test(host)) return true;
+  if (u.protocol === 'https:' && GOOGLE_REDIRECT_HOST_PATTERN.test(host)) return true;
   if ((u.protocol === 'https:' || u.protocol === 'http:') && isLoopbackHost(host)) return true;
   return false;
 }
 
+function googleUserBoundRedirectFamily(raw) {
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (
+    u.protocol !== 'https:'
+    || u.port
+    || u.username
+    || u.password
+    || u.search
+    || u.hash
+    || !GOOGLE_REDIRECT_HOST_PATTERN.test(u.hostname)
+  ) {
+    return null;
+  }
+  const match = GOOGLE_USER_BOUND_REDIRECT_PATH_PATTERN.exec(u.pathname);
+  return match ? match[1] : null;
+}
+
 function redirectMatches(requested, registered) {
   if (requested === registered) return true;
+  const requestedFamily = googleUserBoundRedirectFamily(requested);
+  if (requestedFamily && requestedFamily === googleUserBoundRedirectFamily(registered)) return true;
   try {
     const r = new URL(requested);
     const g = new URL(registered);
@@ -203,16 +229,40 @@ function addCorsHeaders(res, methods) {
 }
 
 export class OAuthProvider {
-  constructor({ publicBase, mcpPath, stateDir, logger = console }) {
+  constructor({ publicBase, mcpPath, stateDir, logger = console, issuerPath = '', stateFile = 'state.json', fileAccess = false }) {
     this.publicBase = String(publicBase).replace(/\/+$/, '');
     this.mcpPath = String(mcpPath || '/local-shell-mcp').startsWith('/') ? String(mcpPath || '/local-shell-mcp') : `/${mcpPath}`;
     this.mcpUrl = this.publicBase + this.mcpPath;
     this.prmUrl = `${this.publicBase}/.well-known/oauth-protected-resource${this.mcpPath}`;
-    this.issuer = this.publicBase;
+    const trimmedIssuerPath = String(issuerPath || '').replace(/\/+$/, '');
+    this.issuerPath = trimmedIssuerPath
+      ? (trimmedIssuerPath.startsWith('/') ? trimmedIssuerPath : `/${trimmedIssuerPath}`)
+      : '';
+    this.issuer = `${this.publicBase}${this.issuerPath}`;
     this.allowedResources = new Set([this.mcpUrl, `${this.mcpUrl}/`, this.publicBase, `${this.publicBase}/`]);
     this.stateDir = stateDir;
     this.ownerPath = path.join(stateDir, 'owner.txt');
-    this.statePath = path.join(stateDir, 'state.json');
+    this.statePath = path.join(stateDir, stateFile);
+    this.registerPath = `${this.issuerPath}/register`;
+    this.authorizePath = `${this.issuerPath}/authorize`;
+    this.tokenPath = `${this.issuerPath}/token`;
+    this.approvePath = `${this.issuerPath}/oauth/approve`;
+    this.protectedResourcePaths = this.issuerPath
+      ? [`/.well-known/oauth-protected-resource${this.mcpPath}`]
+      : [
+          '/.well-known/oauth-protected-resource',
+          `/.well-known/oauth-protected-resource${this.mcpPath}`,
+        ];
+    this.authorizationServerMetadataPaths = this.issuerPath
+      ? [
+          `/.well-known/oauth-authorization-server${this.issuerPath}`,
+          `${this.issuerPath}/.well-known/oauth-authorization-server`,
+        ]
+      : [
+          '/.well-known/oauth-authorization-server',
+          `/.well-known/oauth-authorization-server${this.mcpPath}`,
+        ];
+    this.fileAccess = Boolean(fileAccess);
     this.logger = logger;
     this.clients = new Map();
     this.access = new Map();
@@ -452,13 +502,14 @@ button { font: inherit; font-weight: 600; padding: 0.65rem 0.9rem; border: 0; bo
 <main>
 <h1>允许 Gemini 控制本机 Shell？</h1>
 <p>应用 <strong>${htmlEscape(pending.clientName)}</strong> 请求连接 <code>${htmlEscape(this.mcpUrl)}</code>。</p>
+${this.fileAccess ? '<p>此入口还可以读写本机文件。</p>' : ''}
 <dl>
 <dt>客户端</dt><dd><code>${htmlEscape(pending.clientId)}</code></dd>
 <dt>回调地址</dt><dd><code>${htmlEscape(pending.redirectUri)}</code></dd>
 <dt>权限</dt><dd><code>${htmlEscape(scopes)}</code></dd>
 </dl>
 ${message ? `<p class="error">${htmlEscape(message)}</p>` : ''}
-<form method="post" action="/oauth/approve">
+<form method="post" action="${htmlEscape(this.approvePath)}">
 <input type="hidden" name="txn" value="${htmlEscape(txn)}">
 <label>本机批准码
 <input name="owner_code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus required>
@@ -664,9 +715,9 @@ ${message ? `<p class="error">${htmlEscape(message)}</p>` : ''}
   metadata() {
     return {
       issuer: this.issuer,
-      authorization_endpoint: `${this.publicBase}/authorize`,
-      token_endpoint: `${this.publicBase}/token`,
-      registration_endpoint: `${this.publicBase}/register`,
+      authorization_endpoint: `${this.publicBase}${this.authorizePath}`,
+      token_endpoint: `${this.publicBase}${this.tokenPath}`,
+      registration_endpoint: `${this.publicBase}${this.registerPath}`,
       response_types_supported: ['code'],
       grant_types_supported: ['authorization_code', 'refresh_token'],
       code_challenge_methods_supported: ['S256'],
@@ -678,7 +729,7 @@ ${message ? `<p class="error">${htmlEscape(message)}</p>` : ''}
   protectedResourceMetadata() {
     return {
       resource: this.mcpUrl,
-      authorization_servers: [this.publicBase],
+      authorization_servers: [this.issuer],
       scopes_supported: [SCOPE],
       bearer_methods_supported: ['header'],
       resource_name: 'local-shell-mcp',
@@ -687,12 +738,10 @@ ${message ? `<p class="error">${htmlEscape(message)}</p>` : ''}
 
   async handle(req, res, url) {
     const pathname = url.pathname;
-    const isPrm = pathname === '/.well-known/oauth-protected-resource'
-      || pathname === `/.well-known/oauth-protected-resource${this.mcpPath}`;
-    const isAsMetadata = pathname === '/.well-known/oauth-authorization-server'
-      || pathname === `/.well-known/oauth-authorization-server${this.mcpPath}`;
-    const isOAuthRoute = isPrm || isAsMetadata || pathname === '/register' || pathname === '/authorize'
-      || pathname === '/token' || pathname === '/oauth/approve';
+    const isPrm = this.protectedResourcePaths.includes(pathname);
+    const isAsMetadata = this.authorizationServerMetadataPaths.includes(pathname);
+    const isOAuthRoute = isPrm || isAsMetadata || pathname === this.registerPath
+      || pathname === this.authorizePath || pathname === this.tokenPath || pathname === this.approvePath;
     if (!isOAuthRoute) return false;
 
     if (req.method === 'OPTIONS') {
@@ -723,7 +772,7 @@ ${message ? `<p class="error">${htmlEscape(message)}</p>` : ''}
         sendJson(res, 200, this.metadata());
         return true;
       }
-      if (pathname === '/register') {
+      if (pathname === this.registerPath) {
         addCorsHeaders(res, 'POST, OPTIONS');
         if (req.method !== 'POST') {
           res.setHeader('Allow', 'POST, OPTIONS');
@@ -741,7 +790,7 @@ ${message ? `<p class="error">${htmlEscape(message)}</p>` : ''}
         sendJson(res, 201, result);
         return true;
       }
-      if (pathname === '/authorize') {
+      if (pathname === this.authorizePath) {
         if (!['GET', 'POST'].includes(req.method)) {
           res.setHeader('Allow', 'GET, POST, OPTIONS');
           sendTextError(res, 405, 'Method Not Allowed');
@@ -755,12 +804,12 @@ ${message ? `<p class="error">${htmlEscape(message)}</p>` : ''}
         const auth = this.validateAuthorizeParams(params);
         const txn = this.createPending(auth);
         this.logger.debug?.(`[oauth] authorize client=${auth.clientId}`);
-        const target = `${this.publicBase}/oauth/approve?txn=${encodeURIComponent(txn)}`;
+        const target = `${this.publicBase}${this.approvePath}?txn=${encodeURIComponent(txn)}`;
         res.writeHead(302, { Location: target, 'Cache-Control': 'no-store' });
         res.end();
         return true;
       }
-      if (pathname === '/oauth/approve') {
+      if (pathname === this.approvePath) {
         if (!['GET', 'POST'].includes(req.method)) {
           res.setHeader('Allow', 'GET, POST, OPTIONS');
           sendTextError(res, 405, 'Method Not Allowed');
@@ -819,7 +868,7 @@ ${message ? `<p class="error">${htmlEscape(message)}</p>` : ''}
         }
         return true;
       }
-      if (pathname === '/token') {
+      if (pathname === this.tokenPath) {
         addCorsHeaders(res, 'POST, OPTIONS');
         await this.handleToken(req, res);
         return true;
@@ -831,7 +880,7 @@ ${message ? `<p class="error">${htmlEscape(message)}</p>` : ''}
       }
       if (error instanceof OAuthHttpError) {
         this.logger.debug?.(`[oauth] ${req.method} ${pathname} -> ${error.status} ${error.code}: ${error.description}`);
-        if (pathname === '/authorize' || pathname === '/oauth/approve') {
+        if (pathname === this.authorizePath || pathname === this.approvePath) {
           sendHtmlError(res, error.status, '授权失败', error.description);
         } else {
           sendJson(res, error.status, { error: error.code, error_description: error.description });

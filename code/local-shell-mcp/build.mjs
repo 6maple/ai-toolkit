@@ -7,6 +7,7 @@ const result = await build({
   platform: 'node',
   format: 'esm',
   target: 'node24',
+  external: ['sharp'],
   banner: {
     js: "import { createRequire as __localShellCreateRequire } from 'node:module'; const require = __localShellCreateRequire(import.meta.url);",
   },

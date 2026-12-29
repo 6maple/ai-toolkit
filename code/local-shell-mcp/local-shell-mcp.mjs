@@ -3258,8 +3258,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path4) {
-      let input = path4;
+    function removeDotSegments(path5) {
+      let input = path5;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3333,11 +3333,11 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function removeDotSegmentsRelative(path4) {
-      if (path4 === "" || path4[0] === "/") {
-        return removeDotSegments(path4);
+    function removeDotSegmentsRelative(path5) {
+      if (path5 === "" || path5[0] === "/") {
+        return removeDotSegments(path5);
       }
-      const segments = path4.split("/");
+      const segments = path5.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -3700,8 +3700,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path4 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path4 && path4 !== "/" ? path4 : void 0;
+        const path5 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path5 && path5 !== "/" ? path5 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7254,8 +7254,8 @@ var require_dist = __commonJS({
 // src/main.mjs
 import fs3 from "node:fs";
 import http from "node:http";
-import os2 from "node:os";
-import path3 from "node:path";
+import os3 from "node:os";
+import path4 from "node:path";
 import { spawn as spawn2 } from "node:child_process";
 import { parseArgs } from "node:util";
 
@@ -7277,8 +7277,8 @@ var validateRequestTarget = (target) => {
   if (backslash !== -1 && (query === -1 || backslash < query)) {
     throw new RequestError("Backslash in request path");
   }
-  const path4 = query === -1 ? target : target.slice(0, query);
-  if (path4.includes("%") && reEncodedDotSegment.test(path4)) {
+  const path5 = query === -1 ? target : target.slice(0, query);
+  if (path5.includes("%") && reEncodedDotSegment.test(path5)) {
     throw new RequestError("Encoded dot segment in request path");
   }
 };
@@ -8135,10 +8135,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path4) {
-  if (!path4)
+function getElementAtPath(obj, path5) {
+  if (!path5)
     return obj;
-  return path4.reduce((acc, key) => acc?.[key], obj);
+  return path5.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -8547,11 +8547,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path4, issues) {
+function prefixIssues(path5, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path4);
+    iss.path.unshift(path5);
     return iss;
   });
 }
@@ -8698,16 +8698,16 @@ function flattenError(error2, mapper = (issue2) => issue2.message) {
 }
 function formatError(error2, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error3, path4 = []) => {
+  const processError = (error3, path5 = []) => {
     for (const issue2 of error3.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path4, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path5, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path4, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path5, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path4, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path5, ...issue2.path]);
       } else {
-        const fullpath = [...path4, ...issue2.path];
+        const fullpath = [...path5, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -15570,6 +15570,8 @@ var REGISTER_WINDOW_MS = 60 * 60 * 1e3;
 var REGISTER_MAX = 30;
 var MAX_ACTION_BODY = 64 * 1024;
 var SCOPE = "local-shell";
+var GOOGLE_REDIRECT_HOST_PATTERN = /^oauth-redirect(?:-[a-z0-9]+)?\.googleusercontent\.com$/i;
+var GOOGLE_USER_BOUND_REDIRECT_PATH_PATTERN = /^\/(r|a)\/user_bound_custom-mcp-[A-Za-z0-9._~-]+$/;
 var OAuthHttpError = class extends Error {
   constructor(status, code, description) {
     super(description);
@@ -15613,12 +15615,27 @@ function allowedRedirect(raw) {
   if (u.hash) return false;
   const host = u.hostname.toLowerCase();
   if (u.protocol === "https:" && host === "gemini.google.com") return true;
-  if (u.protocol === "https:" && /^oauth-redirect(?:-[a-z0-9]+)?\.googleusercontent\.com$/i.test(host)) return true;
+  if (u.protocol === "https:" && GOOGLE_REDIRECT_HOST_PATTERN.test(host)) return true;
   if ((u.protocol === "https:" || u.protocol === "http:") && isLoopbackHost(host)) return true;
   return false;
 }
+function googleUserBoundRedirectFamily(raw) {
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "https:" || u.port || u.username || u.password || u.search || u.hash || !GOOGLE_REDIRECT_HOST_PATTERN.test(u.hostname)) {
+    return null;
+  }
+  const match = GOOGLE_USER_BOUND_REDIRECT_PATH_PATTERN.exec(u.pathname);
+  return match ? match[1] : null;
+}
 function redirectMatches(requested, registered) {
   if (requested === registered) return true;
+  const requestedFamily = googleUserBoundRedirectFamily(requested);
+  if (requestedFamily && requestedFamily === googleUserBoundRedirectFamily(registered)) return true;
   try {
     const r = new URL(requested);
     const g = new URL(registered);
@@ -15734,16 +15751,34 @@ function addCorsHeaders(res, methods) {
   res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, MCP-Protocol-Version");
 }
 var OAuthProvider = class {
-  constructor({ publicBase, mcpPath, stateDir, logger = console }) {
+  constructor({ publicBase, mcpPath, stateDir, logger = console, issuerPath = "", stateFile = "state.json", fileAccess = false }) {
     this.publicBase = String(publicBase).replace(/\/+$/, "");
     this.mcpPath = String(mcpPath || "/local-shell-mcp").startsWith("/") ? String(mcpPath || "/local-shell-mcp") : `/${mcpPath}`;
     this.mcpUrl = this.publicBase + this.mcpPath;
     this.prmUrl = `${this.publicBase}/.well-known/oauth-protected-resource${this.mcpPath}`;
-    this.issuer = this.publicBase;
+    const trimmedIssuerPath = String(issuerPath || "").replace(/\/+$/, "");
+    this.issuerPath = trimmedIssuerPath ? trimmedIssuerPath.startsWith("/") ? trimmedIssuerPath : `/${trimmedIssuerPath}` : "";
+    this.issuer = `${this.publicBase}${this.issuerPath}`;
     this.allowedResources = /* @__PURE__ */ new Set([this.mcpUrl, `${this.mcpUrl}/`, this.publicBase, `${this.publicBase}/`]);
     this.stateDir = stateDir;
     this.ownerPath = path.join(stateDir, "owner.txt");
-    this.statePath = path.join(stateDir, "state.json");
+    this.statePath = path.join(stateDir, stateFile);
+    this.registerPath = `${this.issuerPath}/register`;
+    this.authorizePath = `${this.issuerPath}/authorize`;
+    this.tokenPath = `${this.issuerPath}/token`;
+    this.approvePath = `${this.issuerPath}/oauth/approve`;
+    this.protectedResourcePaths = this.issuerPath ? [`/.well-known/oauth-protected-resource${this.mcpPath}`] : [
+      "/.well-known/oauth-protected-resource",
+      `/.well-known/oauth-protected-resource${this.mcpPath}`
+    ];
+    this.authorizationServerMetadataPaths = this.issuerPath ? [
+      `/.well-known/oauth-authorization-server${this.issuerPath}`,
+      `${this.issuerPath}/.well-known/oauth-authorization-server`
+    ] : [
+      "/.well-known/oauth-authorization-server",
+      `/.well-known/oauth-authorization-server${this.mcpPath}`
+    ];
+    this.fileAccess = Boolean(fileAccess);
     this.logger = logger;
     this.clients = /* @__PURE__ */ new Map();
     this.access = /* @__PURE__ */ new Map();
@@ -15963,13 +15998,14 @@ button { font: inherit; font-weight: 600; padding: 0.65rem 0.9rem; border: 0; bo
 <main>
 <h1>\u5141\u8BB8 Gemini \u63A7\u5236\u672C\u673A Shell\uFF1F</h1>
 <p>\u5E94\u7528 <strong>${htmlEscape(pending.clientName)}</strong> \u8BF7\u6C42\u8FDE\u63A5 <code>${htmlEscape(this.mcpUrl)}</code>\u3002</p>
+${this.fileAccess ? "<p>\u6B64\u5165\u53E3\u8FD8\u53EF\u4EE5\u8BFB\u5199\u672C\u673A\u6587\u4EF6\u3002</p>" : ""}
 <dl>
 <dt>\u5BA2\u6237\u7AEF</dt><dd><code>${htmlEscape(pending.clientId)}</code></dd>
 <dt>\u56DE\u8C03\u5730\u5740</dt><dd><code>${htmlEscape(pending.redirectUri)}</code></dd>
 <dt>\u6743\u9650</dt><dd><code>${htmlEscape(scopes)}</code></dd>
 </dl>
 ${message ? `<p class="error">${htmlEscape(message)}</p>` : ""}
-<form method="post" action="/oauth/approve">
+<form method="post" action="${htmlEscape(this.approvePath)}">
 <input type="hidden" name="txn" value="${htmlEscape(txn)}">
 <label>\u672C\u673A\u6279\u51C6\u7801
 <input name="owner_code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus required>
@@ -16167,9 +16203,9 @@ ${message ? `<p class="error">${htmlEscape(message)}</p>` : ""}
   metadata() {
     return {
       issuer: this.issuer,
-      authorization_endpoint: `${this.publicBase}/authorize`,
-      token_endpoint: `${this.publicBase}/token`,
-      registration_endpoint: `${this.publicBase}/register`,
+      authorization_endpoint: `${this.publicBase}${this.authorizePath}`,
+      token_endpoint: `${this.publicBase}${this.tokenPath}`,
+      registration_endpoint: `${this.publicBase}${this.registerPath}`,
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
@@ -16180,7 +16216,7 @@ ${message ? `<p class="error">${htmlEscape(message)}</p>` : ""}
   protectedResourceMetadata() {
     return {
       resource: this.mcpUrl,
-      authorization_servers: [this.publicBase],
+      authorization_servers: [this.issuer],
       scopes_supported: [SCOPE],
       bearer_methods_supported: ["header"],
       resource_name: "local-shell-mcp"
@@ -16188,9 +16224,9 @@ ${message ? `<p class="error">${htmlEscape(message)}</p>` : ""}
   }
   async handle(req, res, url) {
     const pathname = url.pathname;
-    const isPrm = pathname === "/.well-known/oauth-protected-resource" || pathname === `/.well-known/oauth-protected-resource${this.mcpPath}`;
-    const isAsMetadata = pathname === "/.well-known/oauth-authorization-server" || pathname === `/.well-known/oauth-authorization-server${this.mcpPath}`;
-    const isOAuthRoute = isPrm || isAsMetadata || pathname === "/register" || pathname === "/authorize" || pathname === "/token" || pathname === "/oauth/approve";
+    const isPrm = this.protectedResourcePaths.includes(pathname);
+    const isAsMetadata = this.authorizationServerMetadataPaths.includes(pathname);
+    const isOAuthRoute = isPrm || isAsMetadata || pathname === this.registerPath || pathname === this.authorizePath || pathname === this.tokenPath || pathname === this.approvePath;
     if (!isOAuthRoute) return false;
     if (req.method === "OPTIONS") {
       addCorsHeaders(res, "GET, POST, OPTIONS");
@@ -16219,7 +16255,7 @@ ${message ? `<p class="error">${htmlEscape(message)}</p>` : ""}
         sendJson(res, 200, this.metadata());
         return true;
       }
-      if (pathname === "/register") {
+      if (pathname === this.registerPath) {
         addCorsHeaders(res, "POST, OPTIONS");
         if (req.method !== "POST") {
           res.setHeader("Allow", "POST, OPTIONS");
@@ -16237,7 +16273,7 @@ ${message ? `<p class="error">${htmlEscape(message)}</p>` : ""}
         sendJson(res, 201, result);
         return true;
       }
-      if (pathname === "/authorize") {
+      if (pathname === this.authorizePath) {
         if (!["GET", "POST"].includes(req.method)) {
           res.setHeader("Allow", "GET, POST, OPTIONS");
           sendTextError(res, 405, "Method Not Allowed");
@@ -16251,12 +16287,12 @@ ${message ? `<p class="error">${htmlEscape(message)}</p>` : ""}
         const auth = this.validateAuthorizeParams(params);
         const txn = this.createPending(auth);
         this.logger.debug?.(`[oauth] authorize client=${auth.clientId}`);
-        const target = `${this.publicBase}/oauth/approve?txn=${encodeURIComponent(txn)}`;
+        const target = `${this.publicBase}${this.approvePath}?txn=${encodeURIComponent(txn)}`;
         res.writeHead(302, { Location: target, "Cache-Control": "no-store" });
         res.end();
         return true;
       }
-      if (pathname === "/oauth/approve") {
+      if (pathname === this.approvePath) {
         if (!["GET", "POST"].includes(req.method)) {
           res.setHeader("Allow", "GET, POST, OPTIONS");
           sendTextError(res, 405, "Method Not Allowed");
@@ -16315,7 +16351,7 @@ ${message ? `<p class="error">${htmlEscape(message)}</p>` : ""}
         }
         return true;
       }
-      if (pathname === "/token") {
+      if (pathname === this.tokenPath) {
         addCorsHeaders(res, "POST, OPTIONS");
         await this.handleToken(req, res);
         return true;
@@ -16327,7 +16363,7 @@ ${message ? `<p class="error">${htmlEscape(message)}</p>` : ""}
       }
       if (error2 instanceof OAuthHttpError) {
         this.logger.debug?.(`[oauth] ${req.method} ${pathname} -> ${error2.status} ${error2.code}: ${error2.description}`);
-        if (pathname === "/authorize" || pathname === "/oauth/approve") {
+        if (pathname === this.authorizePath || pathname === this.approvePath) {
           sendHtmlError(res, error2.status, "\u6388\u6743\u5931\u8D25", error2.description);
         } else {
           sendJson(res, error2.status, { error: error2.code, error_description: error2.description });
@@ -16345,8 +16381,8 @@ ${message ? `<p class="error">${htmlEscape(message)}</p>` : ""}
 // src/tools.mjs
 import crypto4 from "node:crypto";
 import fs2 from "node:fs";
-import os from "node:os";
-import path2 from "node:path";
+import os2 from "node:os";
+import path3 from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 
@@ -16709,8 +16745,8 @@ function getErrorMap() {
 
 // node_modules/.pnpm/zod@4.4.3/node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path4, errorMaps, issueData } = params;
-  const fullPath = [...path4, ...issueData.path || []];
+  const { data, path: path5, errorMaps, issueData } = params;
+  const fullPath = [...path5, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -16825,11 +16861,11 @@ var errorUtil;
 
 // node_modules/.pnpm/zod@4.4.3/node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path4, key) {
+  constructor(parent, value, path5, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path4;
+    this._path = path5;
     this._key = key;
   }
   get path() {
@@ -24277,6 +24313,362 @@ var EMPTY_COMPLETION_RESULT = {
   }
 };
 
+// src/file-tools.mjs
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path2 from "node:path";
+import { performance } from "node:perf_hooks";
+var DEFAULT_READ_MAX_CHARS = 5e4;
+var MAX_READ_LIMIT = 1e6;
+var MAX_INPUT_IMAGE_BYTES = 100 * 1024 * 1024;
+var MAX_TRANSMITTED_IMAGE_BYTES = 20 * 1024 * 1024;
+var AUTO_COMPRESS_THRESHOLD_BYTES = 1 * 1024 * 1024;
+var MAX_IMAGE_DIMENSION = 2048;
+var WEBP_QUALITY = 85;
+var sharpPromise = null;
+var fileQueues = /* @__PURE__ */ new Map();
+function textResult(payload, isError = false) {
+  return {
+    content: [{ type: "text", text: JSON.stringify(payload) }],
+    ...isError ? { isError: true } : {}
+  };
+}
+function toolError(message) {
+  return textResult({ error: message }, true);
+}
+function defaultFileBase() {
+  return path2.resolve(process.env.LOCAL_SHELL_MCP_CWD || os.homedir());
+}
+function expandHomePath(value) {
+  if (value === "~") return os.homedir();
+  if (value.startsWith("~/") || value.startsWith("~\\")) return path2.join(os.homedir(), value.slice(2));
+  if (value.startsWith("~")) throw new Error("Unsupported use of ~ in path");
+  return value;
+}
+function resolveFilePath(input) {
+  if (typeof input !== "string" || input.trim().length === 0) throw new Error("path must be a non-empty string");
+  const expanded = expandHomePath(input);
+  return path2.isAbsolute(expanded) ? path2.resolve(expanded) : path2.resolve(defaultFileBase(), expanded);
+}
+function positiveLimit(value, fallback, name) {
+  if (value === void 0) return fallback;
+  if (!Number.isInteger(value) || value <= 0) throw new Error(`${name} must be a positive integer`);
+  if (value > MAX_READ_LIMIT) throw new Error(`${name} must not exceed ${MAX_READ_LIMIT}`);
+  return value;
+}
+function withFileQueue(filePath, action) {
+  const previous = fileQueues.get(filePath) || Promise.resolve();
+  const current = previous.then(action, action);
+  const settled = current.catch(() => {
+  });
+  fileQueues.set(filePath, settled);
+  return current.finally(() => {
+    if (fileQueues.get(filePath) === settled) fileQueues.delete(filePath);
+  });
+}
+function stripBom(text) {
+  return text.charCodeAt(0) === 65279 ? { bom: "\uFEFF", text: text.slice(1) } : { bom: "", text };
+}
+function detectLineEnding(text) {
+  return text.includes("\r\n") ? "\r\n" : "\n";
+}
+function normalizeLineEndings(text) {
+  return text.replace(/\r\n/g, "\n");
+}
+function restoreLineEndings(text, lineEnding) {
+  return lineEnding === "\r\n" ? text.replace(/\n/g, "\r\n") : text;
+}
+function countOccurrences(text, search) {
+  let count = 0;
+  let first = -1;
+  let cursor = 0;
+  while (true) {
+    const index = text.indexOf(search, cursor);
+    if (index === -1) break;
+    if (count === 0) first = index;
+    count += 1;
+    if (count > 1) return { count, first };
+    cursor = index + 1;
+  }
+  return { count, first };
+}
+async function readTextFile(input) {
+  const filePath = resolveFilePath(input.path);
+  const metadata = await fsp.stat(filePath);
+  if (!metadata.isFile()) throw new Error(`Not a file: ${filePath}`);
+  const source = await fsp.readFile(filePath, "utf8");
+  const lines = source.split("\n");
+  const totalLines = lines.length;
+  const startLine = input.start_line === void 0 ? 1 : input.start_line;
+  if (!Number.isInteger(startLine) || startLine <= 0) throw new Error("start_line must be a positive integer");
+  if (startLine > totalLines) throw new Error(`start_line ${startLine} exceeds total_lines ${totalLines}`);
+  const lineCount = input.line_count === void 0 ? totalLines - startLine + 1 : input.line_count;
+  if (!Number.isInteger(lineCount) || lineCount <= 0) throw new Error("line_count must be a positive integer");
+  const maxChars = positiveLimit(input.max_chars, DEFAULT_READ_MAX_CHARS, "max_chars");
+  const endLine = Math.min(startLine + lineCount - 1, totalLines);
+  const selected = lines.slice(startLine - 1, endLine).join("\n");
+  const content = selected.slice(0, maxChars);
+  const endedByCharacterLimit = content.length < selected.length;
+  const actualEndLine = content.length === 0 ? Math.min(startLine - 1, totalLines) : Math.min(startLine + (content.match(/\n/g)?.length ?? 0), endLine);
+  return {
+    path: filePath,
+    content,
+    start_line: startLine,
+    end_line: actualEndLine,
+    total_lines: totalLines,
+    truncated: startLine > 1 || endLine < totalLines || endedByCharacterLimit
+  };
+}
+async function writeTextFile(input) {
+  const filePath = resolveFilePath(input.path);
+  if (typeof input.content !== "string") throw new Error("content must be a string");
+  return withFileQueue(filePath, async () => {
+    await fsp.mkdir(path2.dirname(filePath), { recursive: true });
+    await fsp.writeFile(filePath, input.content, "utf8");
+    return { path: filePath, bytes: Buffer.byteLength(input.content, "utf8") };
+  });
+}
+async function editTextFile(input) {
+  const filePath = resolveFilePath(input.path);
+  if (typeof input.old_string !== "string") throw new Error("old_string must be a string");
+  if (typeof input.new_string !== "string") throw new Error("new_string must be a string");
+  if (input.old_string.length === 0) throw new Error("old_string must not be empty");
+  return withFileQueue(filePath, async () => {
+    const metadata = await fsp.stat(filePath);
+    if (!metadata.isFile()) throw new Error(`Not a file: ${filePath}`);
+    const raw = await fsp.readFile(filePath, "utf8");
+    const { bom, text } = stripBom(raw);
+    const lineEnding = detectLineEnding(text);
+    const content = normalizeLineEndings(text);
+    const oldText = normalizeLineEndings(input.old_string);
+    const newText = normalizeLineEndings(input.new_string);
+    const { count, first } = countOccurrences(content, oldText);
+    if (count === 0) throw new Error("old_string was not found in the file");
+    if (count > 1) throw new Error("old_string matched more than once; include more context to make it unique");
+    const updated = `${content.slice(0, first)}${newText}${content.slice(first + oldText.length)}`;
+    await fsp.writeFile(filePath, `${bom}${restoreLineEndings(updated, lineEnding)}`, "utf8");
+    return { path: filePath, matches: 1 };
+  });
+}
+function detectImageMimeType(bytes) {
+  if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+    return "image/png";
+  }
+  if (bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) {
+    return "image/jpeg";
+  }
+  if (bytes.length >= 6 && ["GIF87a", "GIF89a"].includes(bytes.toString("ascii", 0, 6))) {
+    return "image/gif";
+  }
+  if (bytes.length >= 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP") {
+    return "image/webp";
+  }
+  return void 0;
+}
+function roundMs(value) {
+  return Math.round(value * 100) / 100;
+}
+async function loadSharp() {
+  if (!sharpPromise) {
+    sharpPromise = import("sharp").then((module) => module.default ?? module).catch((error2) => {
+      sharpPromise = null;
+      throw new Error(`read_image requires the 'sharp' package in node_modules: ${error2.message}`);
+    });
+  }
+  return sharpPromise;
+}
+async function readImageFile(input) {
+  const startedAt = performance.now();
+  const resolveStartedAt = performance.now();
+  const filePath = resolveFilePath(input.path);
+  const metadata = await fsp.stat(filePath);
+  if (!metadata.isFile()) throw new Error("read_image: path must reference a file");
+  if (metadata.size > MAX_INPUT_IMAGE_BYTES) {
+    throw new Error(`read_image: input exceeds the 100 MiB safety limit (${metadata.size} bytes)`);
+  }
+  const resolveMs = performance.now() - resolveStartedAt;
+  const readStartedAt = performance.now();
+  const originalBytes = await fsp.readFile(filePath);
+  const readMs = performance.now() - readStartedAt;
+  const originalMimeType = detectImageMimeType(originalBytes);
+  if (!originalMimeType) {
+    throw new Error("read_image: unsupported or unrecognized image format; expected PNG, JPEG, GIF, or WebP");
+  }
+  const sharp = await loadSharp();
+  const inspectStartedAt = performance.now();
+  let imageMetadata;
+  try {
+    imageMetadata = await sharp(originalBytes, { pages: 1 }).metadata();
+  } catch (error2) {
+    throw new Error(`read_image: failed to decode image: ${error2 instanceof Error ? error2.message : String(error2)}`);
+  }
+  const inspectMs = performance.now() - inspectStartedAt;
+  const originalWidth = imageMetadata.width;
+  const originalHeight = imageMetadata.height;
+  const requiresResize = (originalWidth ?? 0) > MAX_IMAGE_DIMENSION || (originalHeight ?? 0) > MAX_IMAGE_DIMENSION;
+  const shouldCompress = requiresResize || originalBytes.length > AUTO_COMPRESS_THRESHOLD_BYTES;
+  let outputBytes = originalBytes;
+  let outputMimeType = originalMimeType;
+  let width = originalWidth;
+  let height = originalHeight;
+  let compressed = false;
+  let transformMs = 0;
+  if (shouldCompress) {
+    const transformStartedAt = performance.now();
+    let pipeline = sharp(originalBytes, { pages: 1 }).rotate();
+    if (requiresResize) {
+      pipeline = pipeline.resize({
+        width: MAX_IMAGE_DIMENSION,
+        height: MAX_IMAGE_DIMENSION,
+        fit: "inside",
+        withoutEnlargement: true
+      });
+    }
+    const transformed = await pipeline.webp({ quality: WEBP_QUALITY, effort: 2 }).toBuffer({ resolveWithObject: true });
+    transformMs = performance.now() - transformStartedAt;
+    if (requiresResize || transformed.data.length < originalBytes.length) {
+      outputBytes = transformed.data;
+      outputMimeType = "image/webp";
+      width = transformed.info.width;
+      height = transformed.info.height;
+      compressed = true;
+    }
+  }
+  if (outputBytes.length > MAX_TRANSMITTED_IMAGE_BYTES) {
+    throw new Error(`read_image: optimized image still exceeds the 20 MiB transmission limit (${outputBytes.length} bytes)`);
+  }
+  const base64StartedAt = performance.now();
+  const data = outputBytes.toString("base64");
+  const base64Ms = performance.now() - base64StartedAt;
+  return {
+    path: filePath,
+    data,
+    mimeType: outputMimeType,
+    bytes: outputBytes.length,
+    originalBytes: originalBytes.length,
+    originalWidth,
+    originalHeight,
+    width,
+    height,
+    compressed,
+    metrics: {
+      resolveMs: roundMs(resolveMs),
+      readMs: roundMs(readMs),
+      inspectMs: roundMs(inspectMs),
+      transformMs: roundMs(transformMs),
+      base64Ms: roundMs(base64Ms),
+      totalMs: roundMs(performance.now() - startedAt)
+    }
+  };
+}
+function registerFileTools(server) {
+  server.registerTool(
+    "read",
+    {
+      title: "Read file",
+      description: "Read a UTF-8 text file. Paths may be absolute or relative to the default working directory. Use start_line (1-based), line_count, and max_chars to page or limit the returned text. Returns JSON with path, content, line range, total lines, and truncation state.",
+      inputSchema: {
+        path: string2().describe("Path to the text file."),
+        start_line: number2().int().positive().optional().describe("1-based first line to return."),
+        line_count: number2().int().positive().max(MAX_READ_LIMIT).optional().describe("Maximum number of lines to return."),
+        max_chars: number2().int().positive().max(MAX_READ_LIMIT).optional().describe(`Maximum number of characters to return (default ${DEFAULT_READ_MAX_CHARS}).`)
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false
+      }
+    },
+    async (args) => {
+      try {
+        return textResult(await readTextFile(args));
+      } catch (error2) {
+        return toolError(error2.message);
+      }
+    }
+  );
+  server.registerTool(
+    "write",
+    {
+      title: "Write file",
+      description: "Create or overwrite a UTF-8 text file. Parent directories are created automatically. Paths may be absolute or relative to the default working directory.",
+      inputSchema: {
+        path: string2().describe("Path to the file to create or overwrite."),
+        content: string2().describe("Full UTF-8 content to write.")
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false
+      }
+    },
+    async (args) => {
+      try {
+        return textResult(await writeTextFile(args));
+      } catch (error2) {
+        return toolError(error2.message);
+      }
+    }
+  );
+  server.registerTool(
+    "edit",
+    {
+      title: "Edit file",
+      description: "Replace exactly one occurrence of old_string with new_string in a UTF-8 text file. old_string must occur exactly once. Preserves the original BOM and line-ending style. Paths may be absolute or relative to the default working directory.",
+      inputSchema: {
+        path: string2().describe("Path to the text file to edit."),
+        old_string: string2().describe("Exact text to find; it must occur exactly once in the file."),
+        new_string: string2().describe("Replacement text.")
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false
+      }
+    },
+    async (args) => {
+      try {
+        return textResult(await editTextFile(args));
+      } catch (error2) {
+        return toolError(error2.message);
+      }
+    }
+  );
+  server.registerTool(
+    "read_image",
+    {
+      title: "Read image",
+      description: "Read a PNG, JPEG, GIF, or WebP image. Large or high-resolution images are resized and compressed to WebP before transmission. Returns the image and JSON metadata. Paths may be absolute or relative to the default working directory.",
+      inputSchema: {
+        path: string2().describe("Path to the image file.")
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false
+      }
+    },
+    async (args) => {
+      try {
+        const image = await readImageFile(args);
+        const { data, ...metadata } = image;
+        return {
+          content: [
+            { type: "image", data, mimeType: image.mimeType },
+            { type: "text", text: JSON.stringify(metadata) }
+          ]
+        };
+      } catch (error2) {
+        return toolError(error2.message);
+      }
+    }
+  );
+}
+
 // src/tools.mjs
 var MAX_ACTIVE_JOBS = 4;
 var MAX_JOBS = 32;
@@ -24288,6 +24680,7 @@ var JOB_TTL_MS = 30 * 60 * 1e3;
 var AUDIT_MAX_BYTES = 5 * 1024 * 1024;
 var KILL_WAIT_MS = 4e3;
 var SERVER_INSTRUCTIONS = `This server runs PowerShell on the owner's Windows 11 PC. Use wsh to run a command. If a command is still running after the wait window, wsh returns a job id; use wjob to wait for or inspect that job, and wstop to stop it. Commands run with the signed-in user's normal permissions, without elevation, and cannot receive interactive input. Prefer non-interactive commands and use cwd when working outside the user's home directory.`;
+var SERVER_INSTRUCTIONS_WITH_FILES = `${SERVER_INSTRUCTIONS} This endpoint also provides read, write, edit, and read_image on the same PC. File tools accept absolute paths or paths relative to the same default working directory as wsh and run with the signed-in user's permissions. They are not restricted to a workspace.`;
 function findPowerShell() {
   const configured = process.env.LOCAL_SHELL_MCP_PWSH;
   if (configured) return configured;
@@ -24298,18 +24691,18 @@ function findPowerShell() {
   return process.platform === "win32" ? "powershell.exe" : "pwsh";
 }
 function defaultCwd() {
-  return process.env.LOCAL_SHELL_MCP_CWD || os.homedir();
+  return process.env.LOCAL_SHELL_MCP_CWD || os2.homedir();
 }
 function resolveCwd(inputCwd) {
   let cwd = defaultCwd();
   if (inputCwd !== void 0 && inputCwd !== null && inputCwd !== "") {
     if (typeof inputCwd !== "string") throw new Error("cwd must be a string");
     if (inputCwd.startsWith("~")) {
-      if (inputCwd === "~") cwd = os.homedir();
-      else if (inputCwd.startsWith("~/") || inputCwd.startsWith("~\\")) cwd = path2.join(os.homedir(), inputCwd.slice(2));
+      if (inputCwd === "~") cwd = os2.homedir();
+      else if (inputCwd.startsWith("~/") || inputCwd.startsWith("~\\")) cwd = path3.join(os2.homedir(), inputCwd.slice(2));
       else throw new Error("Unsupported use of ~ in cwd");
     } else {
-      cwd = path2.isAbsolute(inputCwd) ? inputCwd : path2.resolve(os.homedir(), inputCwd);
+      cwd = path3.isAbsolute(inputCwd) ? inputCwd : path3.resolve(os2.homedir(), inputCwd);
     }
   }
   let stat;
@@ -24360,7 +24753,7 @@ var JobManager = class {
     this.syncWaitMs = Number.isFinite(syncWaitMs) && syncWaitMs > 0 ? Math.floor(syncWaitMs) : 45e3;
     this.pwsh = findPowerShell();
     this.jobs = /* @__PURE__ */ new Map();
-    this.auditPath = path2.join(stateDir, "audit.jsonl");
+    this.auditPath = path3.join(stateDir, "audit.jsonl");
     this.auditQueue = Promise.resolve();
     fs2.mkdirSync(stateDir, { recursive: true, mode: 448 });
   }
@@ -24600,16 +24993,16 @@ var JobManager = class {
     }
   }
 };
-function textResult(payload, isError = false) {
+function textResult2(payload, isError = false) {
   return {
     content: [{ type: "text", text: JSON.stringify(payload) }],
     ...isError ? { isError: true } : {}
   };
 }
-function toolError(message) {
-  return textResult({ error: message }, true);
+function toolError2(message) {
+  return textResult2({ error: message }, true);
 }
-function createMcpServer(manager, authInfo) {
+function createMcpServer(manager, authInfo, { includeFileTools = false } = {}) {
   const waitSeconds = Math.max(1, Math.round(manager.syncWaitMs / 1e3));
   const server = new McpServer(
     {
@@ -24618,7 +25011,7 @@ function createMcpServer(manager, authInfo) {
       version: "1.0.0",
       description: "PowerShell shell on the owner's Windows 11 PC."
     },
-    { instructions: SERVER_INSTRUCTIONS }
+    { instructions: includeFileTools ? SERVER_INSTRUCTIONS_WITH_FILES : SERVER_INSTRUCTIONS }
   );
   const clientId = authInfo?.clientId || null;
   server.registerTool(
@@ -24642,9 +25035,9 @@ function createMcpServer(manager, authInfo) {
         const job = manager.start(args.cmd, args.cwd, clientId);
         await manager.waitFor(job, manager.syncWaitMs);
         const running = !job.finishedAt;
-        return textResult(manager.jobPayload(job, running ? MAX_RUNNING_TAIL_CHARS : MAX_RETURN_CHARS));
+        return textResult2(manager.jobPayload(job, running ? MAX_RUNNING_TAIL_CHARS : MAX_RETURN_CHARS));
       } catch (error2) {
-        return toolError(error2.message);
+        return toolError2(error2.message);
       }
     }
   );
@@ -24666,14 +25059,14 @@ function createMcpServer(manager, authInfo) {
     },
     async (args) => {
       try {
-        if (!args.id) return textResult({ jobs: manager.listSummaries() });
+        if (!args.id) return textResult2({ jobs: manager.listSummaries() });
         const job = manager.get(args.id);
-        if (!job) return toolError(`Unknown job id: ${args.id}`);
+        if (!job) return toolError2(`Unknown job id: ${args.id}`);
         if (args.wait && !job.finishedAt) await manager.waitFor(job, manager.syncWaitMs);
         const running = !job.finishedAt;
-        return textResult(manager.jobPayload(job, running ? 8e3 : MAX_RETURN_CHARS));
+        return textResult2(manager.jobPayload(job, running ? 8e3 : MAX_RETURN_CHARS));
       } catch (error2) {
-        return toolError(error2.message);
+        return toolError2(error2.message);
       }
     }
   );
@@ -24695,21 +25088,24 @@ function createMcpServer(manager, authInfo) {
     async (args) => {
       try {
         const job = manager.get(args.id);
-        if (!job) return toolError(`Unknown job id: ${args.id}`);
+        if (!job) return toolError2(`Unknown job id: ${args.id}`);
         await manager.stop(job, clientId);
-        return textResult(manager.jobPayload(job, MAX_RUNNING_TAIL_CHARS));
+        return textResult2(manager.jobPayload(job, MAX_RUNNING_TAIL_CHARS));
       } catch (error2) {
-        return toolError(error2.message);
+        return toolError2(error2.message);
       }
     }
   );
+  if (includeFileTools) registerFileTools(server);
   return server;
 }
 
 // src/main.mjs
 var VERSION = "1.0.0";
 var DEFAULT_PUBLIC_PATH = "/local-shell-mcp";
-var MAX_MCP_BODY = 512 * 1024;
+var MAX_MCP_BODY = 8 * 1024 * 1024;
+var SHELL_TOOLS = ["wsh", "wjob", "wstop"];
+var FOR_WEB_TOOLS = [...SHELL_TOOLS, "read", "write", "edit", "read_image"];
 var USAGE = `Usage:
   node local-shell-mcp.mjs --public-base-url <https://host> [options]
   node local-shell-mcp.mjs --public-host <host> [options]
@@ -24718,6 +25114,7 @@ Options:
   --public-base-url <url>   Public origin used in OAuth metadata (e.g. https://maplepc.example.ts.net)
   --public-host <host>      Shorthand for https://<host>
   --public-path <path>      MCP endpoint path (default ${DEFAULT_PUBLIC_PATH})
+  --for-web-path <path>     Enable the full file-tools MCP endpoint at this path
   --port <port>             Local loopback port (default 38475)
   --bind <address>          Loopback bind address (default 127.0.0.1)
   --state-dir <dir>         OAuth/audit state directory (default per-user local app data)
@@ -24729,9 +25126,9 @@ Options:
   --version                 Show version
 `;
 function defaultStateDir() {
-  if (process.env.LOCAL_SHELL_MCP_STATE_DIR) return path3.resolve(process.env.LOCAL_SHELL_MCP_STATE_DIR);
-  if (process.platform === "win32") return path3.join(process.env.LOCALAPPDATA || path3.join(os2.homedir(), "AppData", "Local"), "local-shell-mcp");
-  return path3.join(os2.homedir(), ".local", "share", "local-shell-mcp");
+  if (process.env.LOCAL_SHELL_MCP_STATE_DIR) return path4.resolve(process.env.LOCAL_SHELL_MCP_STATE_DIR);
+  if (process.platform === "win32") return path4.join(process.env.LOCALAPPDATA || path4.join(os3.homedir(), "AppData", "Local"), "local-shell-mcp");
+  return path4.join(os3.homedir(), ".local", "share", "local-shell-mcp");
 }
 function isLoopbackHostname(hostname) {
   const h = String(hostname || "").toLowerCase();
@@ -24846,6 +25243,7 @@ async function main() {
       "public-base-url": { type: "string" },
       "public-host": { type: "string" },
       "public-path": { type: "string", default: DEFAULT_PUBLIC_PATH },
+      "for-web-path": { type: "string" },
       port: { type: "string", default: "38475" },
       bind: { type: "string", default: "127.0.0.1" },
       "state-dir": { type: "string" },
@@ -24872,10 +25270,18 @@ async function main() {
     values["public-base-url"] || process.env.LOCAL_SHELL_MCP_PUBLIC_BASE_URL || (values["public-host"] || process.env.LOCAL_SHELL_MCP_PUBLIC_HOST ? `https://${values["public-host"] || process.env.LOCAL_SHELL_MCP_PUBLIC_HOST}` : "")
   );
   const publicPath = normalizePublicPath(values["public-path"]);
+  const rawForWebPath = values["for-web-path"] || process.env.LOCAL_SHELL_MCP_FOR_WEB_PATH || "";
+  const forWebPath = String(rawForWebPath).trim() ? normalizePublicPath(rawForWebPath) : null;
+  if (forWebPath) {
+    if (forWebPath === publicPath) throw new Error("for-web-path must differ from public-path");
+    if (forWebPath === "/healthz" || forWebPath === "/register" || forWebPath === "/authorize" || forWebPath === "/token" || forWebPath === "/oauth" || forWebPath.startsWith("/oauth/") || forWebPath === "/.well-known" || forWebPath.startsWith("/.well-known/")) {
+      throw new Error("for-web-path uses a reserved path");
+    }
+  }
   const port = parsePort(values.port);
   const bind = String(values.bind || "127.0.0.1");
   if (!["127.0.0.1", "::1"].includes(bind)) throw new Error("bind must be 127.0.0.1 or ::1");
-  const stateDir = path3.resolve(values["state-dir"] || defaultStateDir());
+  const stateDir = path4.resolve(values["state-dir"] || defaultStateDir());
   const syncWaitMs = parsePositiveInt(values["sync-wait-ms"], "sync-wait-ms");
   const debug = Boolean(values.debug);
   const useFunnel = Boolean(values.funnel);
@@ -24894,23 +25300,33 @@ async function main() {
     }
   };
   const provider = new OAuthProvider({ publicBase, mcpPath: publicPath, stateDir, logger });
+  const forWebProvider = forWebPath ? new OAuthProvider({
+    publicBase,
+    mcpPath: forWebPath,
+    stateDir,
+    logger,
+    issuerPath: forWebPath,
+    stateFile: "state-for-web.json",
+    fileAccess: true
+  }) : null;
   const manager = new JobManager({ stateDir, logger, syncWaitMs });
   const allowedHosts = makeAllowedHosts(publicBase);
   const challenge = `Bearer realm="local-shell-mcp", resource_metadata="${provider.prmUrl}"`;
+  const forWebChallenge = forWebProvider ? `Bearer realm="local-shell-mcp", resource_metadata="${forWebProvider.prmUrl}"` : null;
   let funnelChild = null;
   let shuttingDown = false;
-  async function handleMcp(req, res) {
+  async function handleMcp(req, res, authProvider, challengeHeader, includeFileTools) {
     if (req.method === "OPTIONS") {
       res.writeHead(204, { Allow: "HEAD, POST, OPTIONS", "Cache-Control": "no-store" });
       res.end();
       return;
     }
     const token = getBearerToken(req);
-    const authInfo = token ? provider.verifyAccessToken(token) : null;
+    const authInfo = token ? authProvider.verifyAccessToken(token) : null;
     if (!authInfo) {
       const body2 = { error: "invalid_token", error_description: "Authentication required" };
       if (debug) logger.debug(`[mcp] unauthorized method=${req.method}`);
-      writeJson(res, 401, body2, { "WWW-Authenticate": challenge });
+      writeJson(res, 401, body2, { "WWW-Authenticate": challengeHeader });
       return;
     }
     req.auth = authInfo;
@@ -24954,7 +25370,7 @@ async function main() {
     if (debug) {
       logger.debug(`[mcp] rpc method=${typeof body.method === "string" ? body.method : "-"} id=${body.id ?? "-"}${body.method === "tools/call" ? ` tool=${body.params?.name ?? "-"}` : ""}`);
     }
-    const mcpServer = createMcpServer(manager, authInfo);
+    const mcpServer = createMcpServer(manager, authInfo, { includeFileTools });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: void 0, enableJsonResponse: true });
     transport.onerror = (error2) => logger.error(`[mcp] transport error: ${error2?.message ?? error2}`);
     res.on("close", () => {
@@ -24983,7 +25399,7 @@ async function main() {
       res.on("finish", () => {
         logger.debug(`[http] ${req.method} ${url.pathname} -> ${res.statusCode} host=${req.headers.host || "-"} ua=${req.headers["user-agent"] || "-"} xff=${req.headers["x-forwarded-for"] || "-"} auth=${auth}`);
       });
-      if (url.pathname === publicPath) {
+      if (url.pathname === publicPath || forWebPath && url.pathname === forWebPath) {
         logger.debug(`[mcp] request method=${req.method} ua=${req.headers["user-agent"] || "-"} accept=${req.headers.accept || "-"} ct=${req.headers["content-type"] || "-"} version=${req.headers["mcp-protocol-version"] || "-"} origin=${req.headers.origin || "-"} xff=${req.headers["x-forwarded-for"] || "-"}`);
       }
     }
@@ -24998,12 +25414,18 @@ async function main() {
         return;
       }
       if (await provider.handle(req, res, url)) return;
+      if (forWebProvider && await forWebProvider.handle(req, res, url)) return;
       if (url.pathname === "/healthz") {
         if (req.method !== "GET" && req.method !== "HEAD") {
           writeText(res, 405, "Method Not Allowed", { Allow: "GET, HEAD" });
           return;
         }
-        const body = JSON.stringify({ ok: true, service: "local-shell-mcp", oauth: true, tools: ["wsh", "wjob", "wstop"] });
+        const health = { ok: true, service: "local-shell-mcp", oauth: true, tools: SHELL_TOOLS };
+        if (forWebProvider) {
+          health.for_web_url = forWebProvider.mcpUrl;
+          health.for_web_tools = FOR_WEB_TOOLS;
+        }
+        const body = JSON.stringify(health);
         res.writeHead(200, {
           "Content-Type": "application/json; charset=utf-8",
           "Content-Length": Buffer.byteLength(body),
@@ -25014,7 +25436,11 @@ async function main() {
         return;
       }
       if (url.pathname === publicPath) {
-        await handleMcp(req, res);
+        await handleMcp(req, res, provider, challenge, false);
+        return;
+      }
+      if (forWebProvider && url.pathname === forWebPath) {
+        await handleMcp(req, res, forWebProvider, forWebChallenge, true);
         return;
       }
       writeText(res, 404, "Not Found");
@@ -25058,10 +25484,15 @@ async function main() {
     bind,
     state_dir: stateDir,
     oauth: true,
-    tools: ["wsh", "wjob", "wstop"],
+    tools: SHELL_TOOLS,
     funnel: useFunnel,
     version: VERSION
   };
+  if (forWebProvider) {
+    ready.for_web_url = forWebProvider.mcpUrl;
+    ready.for_web_path = forWebPath;
+    ready.for_web_tools = FOR_WEB_TOOLS;
+  }
   console.log(JSON.stringify(ready));
   console.log(`[local-shell-mcp] owner approval code: ${provider.ownerCode}`);
   console.log(`[local-shell-mcp] owner code file: ${provider.ownerPath}`);

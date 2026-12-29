@@ -48,6 +48,8 @@ const args = [
 ]
 const tailscale = valueOf('LOCAL_SHELL_MCP_TAILSCALE')
 if (tailscale) args.push('--tailscale', tailscale)
+const forWebPath = valueOf('LOCAL_SHELL_MCP_FOR_WEB_PATH')
+if (forWebPath) args.push('--for-web-path', forWebPath)
 const syncWaitMs = valueOf('LOCAL_SHELL_MCP_SYNC_WAIT_MS')
 if (syncWaitMs) args.push('--sync-wait-ms', syncWaitMs)
 if (/^(1|true|yes)$/i.test(valueOf('LOCAL_SHELL_MCP_DEBUG'))) args.push('--debug')

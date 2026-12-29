@@ -6,6 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import * as z from 'zod/v4';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { registerFileTools } from './file-tools.mjs';
 
 const MAX_ACTIVE_JOBS = 4;
 const MAX_JOBS = 32;
@@ -18,6 +19,7 @@ const AUDIT_MAX_BYTES = 5 * 1024 * 1024;
 const KILL_WAIT_MS = 4000;
 
 const SERVER_INSTRUCTIONS = `This server runs PowerShell on the owner's Windows 11 PC. Use wsh to run a command. If a command is still running after the wait window, wsh returns a job id; use wjob to wait for or inspect that job, and wstop to stop it. Commands run with the signed-in user's normal permissions, without elevation, and cannot receive interactive input. Prefer non-interactive commands and use cwd when working outside the user's home directory.`;
+const SERVER_INSTRUCTIONS_WITH_FILES = `${SERVER_INSTRUCTIONS} This endpoint also provides read, write, edit, and read_image on the same PC. File tools accept absolute paths or paths relative to the same default working directory as wsh and run with the signed-in user's permissions. They are not restricted to a workspace.`;
 
 function findPowerShell() {
   const configured = process.env.LOCAL_SHELL_MCP_PWSH;
@@ -374,7 +376,7 @@ function toolError(message) {
   return textResult({ error: message }, true);
 }
 
-function createMcpServer(manager, authInfo) {
+function createMcpServer(manager, authInfo, { includeFileTools = false } = {}) {
   const waitSeconds = Math.max(1, Math.round(manager.syncWaitMs / 1000));
   const server = new McpServer(
     {
@@ -383,7 +385,7 @@ function createMcpServer(manager, authInfo) {
       version: '1.0.0',
       description: "PowerShell shell on the owner's Windows 11 PC.",
     },
-    { instructions: SERVER_INSTRUCTIONS },
+    { instructions: includeFileTools ? SERVER_INSTRUCTIONS_WITH_FILES : SERVER_INSTRUCTIONS },
   );
   const clientId = authInfo?.clientId || null;
 
@@ -475,7 +477,9 @@ function createMcpServer(manager, authInfo) {
     },
   );
 
+  if (includeFileTools) registerFileTools(server);
+
   return server;
 }
 
-export { JobManager, createMcpServer, SERVER_INSTRUCTIONS, findPowerShell };
+export { JobManager, createMcpServer, SERVER_INSTRUCTIONS, SERVER_INSTRUCTIONS_WITH_FILES, findPowerShell };

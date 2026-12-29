@@ -10,7 +10,9 @@ import { JobManager, createMcpServer } from './tools.mjs';
 
 const VERSION = '1.0.0';
 const DEFAULT_PUBLIC_PATH = '/local-shell-mcp';
-const MAX_MCP_BODY = 512 * 1024;
+const MAX_MCP_BODY = 8 * 1024 * 1024;
+const SHELL_TOOLS = ['wsh', 'wjob', 'wstop'];
+const FOR_WEB_TOOLS = [...SHELL_TOOLS, 'read', 'write', 'edit', 'read_image'];
 
 const USAGE = `Usage:
   node local-shell-mcp.mjs --public-base-url <https://host> [options]
@@ -20,6 +22,7 @@ Options:
   --public-base-url <url>   Public origin used in OAuth metadata (e.g. https://maplepc.example.ts.net)
   --public-host <host>      Shorthand for https://<host>
   --public-path <path>      MCP endpoint path (default ${DEFAULT_PUBLIC_PATH})
+  --for-web-path <path>     Enable the full file-tools MCP endpoint at this path
   --port <port>             Local loopback port (default 38475)
   --bind <address>          Loopback bind address (default 127.0.0.1)
   --state-dir <dir>         OAuth/audit state directory (default per-user local app data)
@@ -160,6 +163,7 @@ async function main() {
       'public-base-url': { type: 'string' },
       'public-host': { type: 'string' },
       'public-path': { type: 'string', default: DEFAULT_PUBLIC_PATH },
+      'for-web-path': { type: 'string' },
       port: { type: 'string', default: '38475' },
       bind: { type: 'string', default: '127.0.0.1' },
       'state-dir': { type: 'string' },
@@ -191,6 +195,23 @@ async function main() {
         : ''),
   );
   const publicPath = normalizePublicPath(values['public-path']);
+  const rawForWebPath = values['for-web-path'] || process.env.LOCAL_SHELL_MCP_FOR_WEB_PATH || '';
+  const forWebPath = String(rawForWebPath).trim() ? normalizePublicPath(rawForWebPath) : null;
+  if (forWebPath) {
+    if (forWebPath === publicPath) throw new Error('for-web-path must differ from public-path');
+    if (
+      forWebPath === '/healthz'
+      || forWebPath === '/register'
+      || forWebPath === '/authorize'
+      || forWebPath === '/token'
+      || forWebPath === '/oauth'
+      || forWebPath.startsWith('/oauth/')
+      || forWebPath === '/.well-known'
+      || forWebPath.startsWith('/.well-known/')
+    ) {
+      throw new Error('for-web-path uses a reserved path');
+    }
+  }
   const port = parsePort(values.port);
   const bind = String(values.bind || '127.0.0.1');
   if (!['127.0.0.1', '::1'].includes(bind)) throw new Error('bind must be 127.0.0.1 or ::1');
@@ -215,14 +236,28 @@ async function main() {
   };
 
   const provider = new OAuthProvider({ publicBase, mcpPath: publicPath, stateDir, logger });
+  const forWebProvider = forWebPath
+    ? new OAuthProvider({
+        publicBase,
+        mcpPath: forWebPath,
+        stateDir,
+        logger,
+        issuerPath: forWebPath,
+        stateFile: 'state-for-web.json',
+        fileAccess: true,
+      })
+    : null;
   const manager = new JobManager({ stateDir, logger, syncWaitMs });
   const allowedHosts = makeAllowedHosts(publicBase);
   const challenge = `Bearer realm="local-shell-mcp", resource_metadata="${provider.prmUrl}"`;
+  const forWebChallenge = forWebProvider
+    ? `Bearer realm="local-shell-mcp", resource_metadata="${forWebProvider.prmUrl}"`
+    : null;
 
   let funnelChild = null;
   let shuttingDown = false;
 
-  async function handleMcp(req, res) {
+  async function handleMcp(req, res, authProvider, challengeHeader, includeFileTools) {
     if (req.method === 'OPTIONS') {
       res.writeHead(204, { Allow: 'HEAD, POST, OPTIONS', 'Cache-Control': 'no-store' });
       res.end();
@@ -230,11 +265,11 @@ async function main() {
     }
 
     const token = getBearerToken(req);
-    const authInfo = token ? provider.verifyAccessToken(token) : null;
+    const authInfo = token ? authProvider.verifyAccessToken(token) : null;
     if (!authInfo) {
       const body = { error: 'invalid_token', error_description: 'Authentication required' };
       if (debug) logger.debug(`[mcp] unauthorized method=${req.method}`);
-      writeJson(res, 401, body, { 'WWW-Authenticate': challenge });
+      writeJson(res, 401, body, { 'WWW-Authenticate': challengeHeader });
       return;
     }
     req.auth = authInfo;
@@ -281,7 +316,7 @@ async function main() {
       logger.debug(`[mcp] rpc method=${typeof body.method === 'string' ? body.method : '-'} id=${body.id ?? '-'}${body.method === 'tools/call' ? ` tool=${body.params?.name ?? '-'}` : ''}`);
     }
 
-    const mcpServer = createMcpServer(manager, authInfo);
+    const mcpServer = createMcpServer(manager, authInfo, { includeFileTools });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     transport.onerror = (error) => logger.error(`[mcp] transport error: ${error?.message ?? error}`);
     res.on('close', () => {
@@ -311,7 +346,7 @@ async function main() {
       res.on('finish', () => {
         logger.debug(`[http] ${req.method} ${url.pathname} -> ${res.statusCode} host=${req.headers.host || '-'} ua=${req.headers['user-agent'] || '-'} xff=${req.headers['x-forwarded-for'] || '-'} auth=${auth}`);
       });
-      if (url.pathname === publicPath) {
+      if (url.pathname === publicPath || (forWebPath && url.pathname === forWebPath)) {
         logger.debug(`[mcp] request method=${req.method} ua=${req.headers['user-agent'] || '-'} accept=${req.headers.accept || '-'} ct=${req.headers['content-type'] || '-'} version=${req.headers['mcp-protocol-version'] || '-'} origin=${req.headers.origin || '-'} xff=${req.headers['x-forwarded-for'] || '-'}`);
       }
     }
@@ -328,13 +363,19 @@ async function main() {
       }
 
       if (await provider.handle(req, res, url)) return;
+      if (forWebProvider && await forWebProvider.handle(req, res, url)) return;
 
       if (url.pathname === '/healthz') {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           writeText(res, 405, 'Method Not Allowed', { Allow: 'GET, HEAD' });
           return;
         }
-        const body = JSON.stringify({ ok: true, service: 'local-shell-mcp', oauth: true, tools: ['wsh', 'wjob', 'wstop'] });
+        const health = { ok: true, service: 'local-shell-mcp', oauth: true, tools: SHELL_TOOLS };
+        if (forWebProvider) {
+          health.for_web_url = forWebProvider.mcpUrl;
+          health.for_web_tools = FOR_WEB_TOOLS;
+        }
+        const body = JSON.stringify(health);
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
           'Content-Length': Buffer.byteLength(body),
@@ -346,7 +387,12 @@ async function main() {
       }
 
       if (url.pathname === publicPath) {
-        await handleMcp(req, res);
+        await handleMcp(req, res, provider, challenge, false);
+        return;
+      }
+
+      if (forWebProvider && url.pathname === forWebPath) {
+        await handleMcp(req, res, forWebProvider, forWebChallenge, true);
         return;
       }
 
@@ -395,10 +441,15 @@ async function main() {
     bind,
     state_dir: stateDir,
     oauth: true,
-    tools: ['wsh', 'wjob', 'wstop'],
+    tools: SHELL_TOOLS,
     funnel: useFunnel,
     version: VERSION,
   };
+  if (forWebProvider) {
+    ready.for_web_url = forWebProvider.mcpUrl;
+    ready.for_web_path = forWebPath;
+    ready.for_web_tools = FOR_WEB_TOOLS;
+  }
   console.log(JSON.stringify(ready));
   console.log(`[local-shell-mcp] owner approval code: ${provider.ownerCode}`);
   console.log(`[local-shell-mcp] owner code file: ${provider.ownerPath}`);
