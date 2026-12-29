@@ -9,11 +9,14 @@ const __dirname = path.dirname(__filename);
 const PROMPTS_DIR = path.resolve(__dirname, '..', 'prompts');
 const SKILL_MD_PATH = path.resolve(__dirname, '..', '..', '..', 'skills', 'ja', 'SKILL.md');
 
+export const CONTEXT_TOKEN_REANCHOR_DELTA = 50_000;
 export const RAW_LOG_REANCHOR_BYTES = 100 * 1024;
 export const ZSTD_LOG_REANCHOR_BYTES = 25 * 1024;
 export const FALLBACK_REANCHOR_ROUNDS = 3;
 export const FALLBACK_REANCHOR_MS = 30 * 60 * 1000;
+export const RETRY_REANCHOR_WINDOW_MS = 60 * 1000;
 export const NOTE_DEMOTE_LINE_THRESHOLD = 100;
+const TAIL_READ_BYTES = 256 * 1024;
 
 const VALID_DIR_NAME = /^[\p{L}\p{N}_][\p{L}\p{N}._-]*$/u;
 const WINDOWS_RESERVED_NAME = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i;
@@ -45,6 +48,82 @@ function statSizeOrNull(filePath) {
   } catch {
     return null;
   }
+}
+
+function readTailText(filePath, maxBytes = TAIL_READ_BYTES) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.size === 0) return '';
+    const length = Math.min(st.size, maxBytes);
+    const start = st.size - length;
+    const buf = Buffer.allocUnsafe(length);
+    const bytesRead = fs.readSync(fd, buf, 0, length, start);
+    let text = buf.toString('utf8', 0, bytesRead);
+    if (start > 0) {
+      const firstNl = text.indexOf('\n');
+      if (firstNl >= 0) text = text.slice(firstNl + 1);
+    }
+    return text;
+  } catch {
+    return '';
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore close errors
+      }
+    }
+  }
+}
+
+export function extractContextTokens(filePath) {
+  if (!filePath || /\.zstd?$/i.test(filePath)) return null;
+  const text = readTailText(filePath);
+  if (!text) return null;
+  const lines = text.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i];
+    if (!line || (!line.includes('usage') && !line.includes('token_count'))) continue;
+    let obj;
+    try {
+      obj = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!obj || typeof obj !== 'object') continue;
+
+    // Claude Code: assistant message.usage (input_tokens excludes cache tokens)
+    if (obj.type === 'assistant' && obj.message && obj.message.model !== '<synthetic>') {
+      const u = obj.message.usage;
+      if (u && typeof u === 'object') {
+        const ctx =
+          (Number(u.input_tokens) || 0) +
+          (Number(u.cache_creation_input_tokens) || 0) +
+          (Number(u.cache_read_input_tokens) || 0);
+        if (ctx > 0) return ctx;
+      }
+    }
+
+    // Codex: event_msg token_count (OpenAI input_tokens already includes cached_input_tokens)
+    if (obj.type === 'event_msg' && obj.payload?.type === 'token_count') {
+      const u = obj.payload?.info?.last_token_usage;
+      if (u && typeof u === 'object') {
+        const ctx = Number(u.input_tokens) || Number(u.total_tokens) || 0;
+        if (ctx > 0) return ctx;
+      }
+    }
+
+    // DSH uncompressed JSONL: data.usage (inputTokens + cacheReadTokens)
+    const dshUsage = obj.data?.usage;
+    if (dshUsage && typeof dshUsage === 'object' && typeof dshUsage.inputTokens === 'number') {
+      const ctx = (Number(dshUsage.inputTokens) || 0) + (Number(dshUsage.cacheReadTokens) || 0);
+      if (ctx > 0) return ctx;
+    }
+  }
+  return null;
 }
 
 function expandHome(rawPath, homedir) {
@@ -305,10 +384,12 @@ export function runCli(argv, options = {}) {
     const envSession = detectSessionFromEnv(env, homedir);
     parts.push(
       '',
-      '对照以上清单决定续谈已有事项还是新建事项，拟简短目录名（如 `auth-flow`）后运行 `ja grill <目录名>` 正式进入。'
+      '对照以上清单决定续谈已有事项还是新建事项，拟简短目录名（如 `auth-flow`）后运行 `ja grill <目录名>`（创建或打开 `.ja/notes/<目录名>/` 并输出 Grill 指导）。'
     );
     if (!envSession) {
-      parts.push('若你知道当前会话路径或 ID，可附带为第 2 参数：`ja grill <目录名> <会话路径或ID>`。');
+      parts.push(
+        '若已知当前正在运行的宿主会话 ID 或日志路径，可附带为第 2 参数：`ja grill <目录名> <当前会话路径或ID>`（勿填待续谈的历史会话；不知道则留空，自动按轮次与时长召回）。'
+      );
     }
     return { exitCode: 0, stdout: `${parts.join('\n')}\n`, stderr: '' };
   }
@@ -339,6 +420,7 @@ export function runCli(argv, options = {}) {
       detectSessionFromEnv(env, homedir) ??
       resolveManualSession(rawSessionArg, env, homedir) ?? { host: null, id: null, path: null };
     const currentBytes = statSizeOrNull(session.path);
+    const currentTokens = extractContextTokens(session.path);
 
     appendSessionJsonl(sessionsPath, {
       ts: nowIso,
@@ -347,6 +429,7 @@ export function runCli(argv, options = {}) {
       id: session.id,
       path: session.path,
       bytes: currentBytes,
+      tokens: currentTokens,
       reanchored: false
     });
 
@@ -367,12 +450,6 @@ export function runCli(argv, options = {}) {
       const gapText = days !== null ? `距上次记录已隔 ${days} 天，` : '';
       metaLines.push(
         `- 续谈提示：${gapText}先读 \`${notePath}\` 恢复现状。涉及代码或外部现状按实查复核，过时项直接更新或删除，仍生效的用户拍板约束不得擅自弱化或删去。`
-      );
-    }
-
-    if (!session.id && !session.path) {
-      metaLines.push(
-        `- 会话提示：未从环境变量检测到会话 ID，若你知道当前会话路径或 ID，下次调用可附带第 2 参数：\`ja grill-question ${dirName} <会话路径或ID>\`。`
       );
     }
 
@@ -421,6 +498,7 @@ export function runCli(argv, options = {}) {
       resolveManualSession(rawSessionArg, env, homedir) ??
       inheritSessionFromLatestGrill(prevRows) ?? { host: null, id: null, path: null };
     const currentBytes = statSizeOrNull(session.path);
+    const currentTokens = extractContextTokens(session.path);
 
     let anchorIndex = -1;
     for (let i = prevRows.length - 1; i >= 0; i -= 1) {
@@ -434,57 +512,117 @@ export function runCli(argv, options = {}) {
       anchorIndex >= 0
         ? prevRows.slice(anchorIndex + 1).filter((r) => r.cmd === 'grill-question').length
         : prevRows.filter((r) => r.cmd === 'grill-question').length;
+    const lastRow = prevRows.length > 0 ? prevRows[prevRows.length - 1] : null;
+    const lastRowMs = lastRow ? Date.parse(lastRow.ts) : NaN;
+    const sinceLastMs = Number.isNaN(lastRowMs) ? Infinity : nowMs - lastRowMs;
+    const isRetryReanchor = Boolean(
+      lastRow &&
+        lastRow.cmd === 'grill-question' &&
+        lastRow.reanchored === true &&
+        !lastRow.retried &&
+        sinceLastMs >= 0 &&
+        sinceLastMs <= RETRY_REANCHOR_WINDOW_MS
+    );
+
+    const sameFile = Boolean(session.path && anchor?.path && session.path === anchor.path);
+    const hasTokenAnchor = Boolean(
+      sameFile && currentTokens !== null && typeof anchor?.tokens === 'number'
+    );
+    const hasByteAnchor = Boolean(
+      sameFile && currentBytes !== null && typeof anchor?.bytes === 'number'
+    );
 
     let shouldReanchor = false;
     let reanchorReason = '';
 
-    // P0-1: Never trigger reanchor on the very first grill-question right after an anchor
-    if (anchor && roundsSinceAnchor >= 1) {
-      const sameFile = Boolean(session.path && anchor.path && session.path === anchor.path);
-      if (sameFile && currentBytes !== null && typeof anchor.bytes === 'number') {
-        const threshold = /\.zstd?$/i.test(session.path)
-          ? ZSTD_LOG_REANCHOR_BYTES
-          : RAW_LOG_REANCHOR_BYTES;
-        const delta = currentBytes - anchor.bytes;
-        if (delta >= threshold) {
+    const checkFallback = () => {
+      if (!anchor || roundsSinceAnchor < 1) return;
+      const anchorMs = Date.parse(anchor.ts);
+      const elapsedMs = Number.isNaN(anchorMs) ? 0 : nowMs - anchorMs;
+      if (roundsSinceAnchor >= FALLBACK_REANCHOR_ROUNDS) {
+        shouldReanchor = true;
+        reanchorReason = `距上次核心引导已连续 ${roundsSinceAnchor} 轮`;
+      } else if (elapsedMs >= FALLBACK_REANCHOR_MS) {
+        shouldReanchor = true;
+        reanchorReason = `距上次核心引导已过 ${Math.round(elapsedMs / 60000)} 分钟`;
+      }
+    };
+
+    if (isRetryReanchor) {
+      shouldReanchor = true;
+      reanchorReason = lastRow.reason || '同轮补读';
+    } else if (anchor) {
+      if (hasTokenAnchor) {
+        const tokenDelta = currentTokens - anchor.tokens;
+        if (tokenDelta < 0) {
           shouldReanchor = true;
-          reanchorReason = `会话日志已增长 ${Math.round(delta / 1024)} KB`;
+          reanchorReason = `会话上下文已压缩（${Math.round(anchor.tokens / 1000)}k → ${Math.round(currentTokens / 1000)}k tokens）`;
+        } else if (tokenDelta > 0) {
+          if (roundsSinceAnchor >= 1 && tokenDelta >= CONTEXT_TOKEN_REANCHOR_DELTA) {
+            shouldReanchor = true;
+            reanchorReason = `会话上下文已增长 ${Math.round(tokenDelta / 1000)}k tokens`;
+          }
+        } else {
+          checkFallback();
+        }
+      } else if (hasByteAnchor) {
+        const delta = currentBytes - anchor.bytes;
+        if (delta < 0) {
+          shouldReanchor = true;
+          reanchorReason = '会话日志已缩容或压缩';
+        } else if (delta > 0) {
+          const threshold = /\.zstd?$/i.test(session.path)
+            ? ZSTD_LOG_REANCHOR_BYTES
+            : RAW_LOG_REANCHOR_BYTES;
+          if (roundsSinceAnchor >= 1 && delta >= threshold) {
+            shouldReanchor = true;
+            reanchorReason = `会话日志已增长 ${Math.round(delta / 1024)} KB`;
+          }
+        } else {
+          checkFallback();
         }
       } else {
-        const anchorMs = Date.parse(anchor.ts);
-        const elapsedMs = Number.isNaN(anchorMs) ? 0 : nowMs - anchorMs;
-        if (roundsSinceAnchor >= FALLBACK_REANCHOR_ROUNDS) {
-          shouldReanchor = true;
-          reanchorReason = `距上次核心引导已连续 ${roundsSinceAnchor} 轮`;
-        } else if (elapsedMs >= FALLBACK_REANCHOR_MS) {
-          shouldReanchor = true;
-          reanchorReason = `距上次核心引导已过 ${Math.round(elapsedMs / 60000)} 分钟`;
-        }
+        checkFallback();
       }
     }
 
-    appendSessionJsonl(sessionsPath, {
+    const rowToAppend = {
       ts: nowIso,
       cmd: 'grill-question',
       host: session.host,
       id: session.id,
       path: session.path,
       bytes: currentBytes,
+      tokens: currentTokens,
       reanchored: shouldReanchor
-    });
+    };
+    if (shouldReanchor) rowToAppend.reason = reanchorReason;
+    if (isRetryReanchor) rowToAppend.retried = true;
+    appendSessionJsonl(sessionsPath, rowToAppend);
 
     const lineCount = countFileLines(notePath);
     const alerts = [];
-    if (shouldReanchor) alerts.push(`【触发中程召回：${reanchorReason}，请完整阅读输出】`);
+    if (shouldReanchor) {
+      const label = isRetryReanchor ? '中程召回（补读）' : '中程召回';
+      alerts.push(`【${label}：${reanchorReason}；下方含漂移校准与完整流程，请完整阅读】`);
+    }
     if (lineCount > NOTE_DEMOTE_LINE_THRESHOLD) alerts.push(`【笔记超长：${lineCount}行】`);
     const alertPrefix = alerts.length > 0 ? `${alerts.join('')} ` : '';
+
+    let progressText;
+    if (hasTokenAnchor && currentTokens >= anchor.tokens) {
+      progressText = `距上次校准：+${Math.round((currentTokens - anchor.tokens) / 1000)}k / ${Math.round(CONTEXT_TOKEN_REANCHOR_DELTA / 1000)}k tokens`;
+    } else if (hasByteAnchor && currentBytes > anchor.bytes) {
+      const thrKb = /\.zstd?$/i.test(session.path)
+        ? Math.round(ZSTD_LOG_REANCHOR_BYTES / 1024)
+        : Math.round(RAW_LOG_REANCHOR_BYTES / 1024);
+      progressText = `距上次校准：+${Math.round((currentBytes - anchor.bytes) / 1024)} / ${thrKb} KB`;
+    } else {
+      progressText = `距上次校准：第 ${roundsSinceAnchor + 1}/${FALLBACK_REANCHOR_ROUNDS} 轮`;
+    }
+
     const sections = [
-      [
-        `${alertPrefix}当前事项：\`${dirName}\` | 主笔记：\`${notePath}\` | 总索引：\`${indexPath}\` | 日期：${today}`,
-        ...(!session.id && !session.path
-          ? [`会话提示：未检测到会话 ID，若你知道当前会话路径或 ID，可附带第 2 参数：\`ja grill-question ${dirName} <会话路径或ID>\`。`]
-          : [])
-      ].join('\n')
+      `${alertPrefix}当前事项：\`${dirName}\` | 主笔记：\`${notePath}\`（${lineCount}/${NOTE_DEMOTE_LINE_THRESHOLD}行） | ${progressText} | 日期：${today}`
     ];
 
     if (shouldReanchor) {
@@ -497,7 +635,9 @@ export function runCli(argv, options = {}) {
       );
     }
 
-    sections.push(readPrompt('grill-question.md'));
+    const useFullPrompt =
+      shouldReanchor || roundsSinceAnchor === 0 || lineCount > NOTE_DEMOTE_LINE_THRESHOLD;
+    sections.push(readPrompt(useFullPrompt ? 'grill-question.md' : 'grill-question-brief.md'));
     return { exitCode: 0, stdout: `${sections.join('\n\n---\n\n')}\n`, stderr: '' };
   }
 
@@ -544,6 +684,7 @@ export function runCli(argv, options = {}) {
       resolveManualSession(rawSessionArg, env, homedir) ??
       inheritSessionFromLatestGrill(prevRows) ?? { host: null, id: null, path: null };
     const currentBytes = statSizeOrNull(session.path);
+    const currentTokens = extractContextTokens(session.path);
 
     appendSessionJsonl(sessionsPath, {
       ts: nowIso,
@@ -552,6 +693,7 @@ export function runCli(argv, options = {}) {
       id: session.id,
       path: session.path,
       bytes: currentBytes,
+      tokens: currentTokens,
       reanchored: false
     });
 

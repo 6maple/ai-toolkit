@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import {
   runCli,
   isValidDirName,
+  extractContextTokens,
+  CONTEXT_TOKEN_REANCHOR_DELTA,
   RAW_LOG_REANCHOR_BYTES,
   ZSTD_LOG_REANCHOR_BYTES
 } from '../bin/ja.mjs';
@@ -98,22 +100,24 @@ test('Antigravity env auto-detects .system_generated/logs/transcript.jsonl and t
     ANTIGRAVITY_APP_DATA_DIR: appDataDir
   };
 
+  const t0 = new Date('2026-12-29T10:00:00.000Z');
+  const t2m = new Date('2026-12-29T10:02:00.000Z');
   // Anchor at 10 KB
-  runCli(['grill', 'topic-a'], { cwd, env });
+  runCli(['grill', 'topic-a'], { cwd, env, now: t0 });
 
   // Grow by 120 KB BEFORE first grill-question (e.g. heavy Turn-1 reading)
   fs.writeFileSync(logPath, 'a'.repeat(130 * 1024), 'utf8');
-  const q1 = runCli(['grill-question', 'topic-a'], { cwd, env });
+  const q1 = runCli(['grill-question', 'topic-a'], { cwd, env, now: t0 });
   assert.equal(q1.exitCode, 0);
   assert.doesNotMatch(q1.stdout, /# 中程召回与校准/, 'first grill-question after anchor must NOT trigger reanchor');
 
   // Second grill-question: delta is still >= 100 KB from anchor -> triggers reanchor!
-  const q2 = runCli(['grill-question', 'topic-a'], { cwd, env });
+  const q2 = runCli(['grill-question', 'topic-a'], { cwd, env, now: t0 });
   assert.match(q2.stdout, /# 中程召回与校准/);
   assert.match(q2.stdout, /会话日志已增长 120 KB/);
 
-  // Third grill-question immediately after reanchor (delta 0, first after new anchor) -> does NOT trigger
-  const q3 = runCli(['grill-question', 'topic-a'], { cwd, env });
+  // Third grill-question 2 min later (next normal round after reanchor) -> does NOT trigger
+  const q3 = runCli(['grill-question', 'topic-a'], { cwd, env, now: t2m });
   assert.doesNotMatch(q3.stdout, /# 中程召回与校准/);
 
   // Verify sessions.jsonl captured real path and bytes
@@ -276,10 +280,10 @@ test('Claude Code env locates projects/<slug>/<sessionId>.jsonl and triggers 100
   const q1 = runCli(['grill-question', 'claude-topic'], { cwd, env });
   assert.doesNotMatch(q1.stdout, /【触发中程召回/);
 
-  // Second question triggers 100 KB reanchor and surfaces alert right on Line 1
+  // Second question triggers 100 KB byte-fallback reanchor and surfaces alert right on Line 1
   const q2 = runCli(['grill-question', 'claude-topic'], { cwd, env });
   const firstLine = q2.stdout.split('\n')[0];
-  assert.match(firstLine, /【触发中程召回：会话日志已增长 112 KB，请完整阅读输出】/);
+  assert.match(firstLine, /【中程召回：会话日志已增长 112 KB；下方含漂移校准与完整流程，请完整阅读】/);
   assert.match(q2.stdout, /# 中程召回与校准/);
 
   const rows = fs
@@ -304,4 +308,189 @@ test('Line 1 surfaces NOTE.md > 100 lines alert in both grill-question and grill
 
   const c = runCli(['grill-close', 'long-note'], { cwd, env: {} });
   assert.match(c.stdout.split('\n')[0], /【笔记超长：105行】/);
+});
+
+test('Static/non-growing manual session file falls back to 3 rounds or 30 minutes instead of stalling reanchor', () => {
+  const cwd = makeTempDir();
+  const staticLog = path.join(makeTempDir(), 'old-codex-rollout.jsonl');
+  fs.writeFileSync(staticLog, 'x'.repeat(50 * 1024), 'utf8');
+  const t0 = new Date('2026-12-28T12:00:00.000Z');
+
+  runCli(['grill', 'static-topic', staticLog], { cwd, env: {}, now: t0 });
+
+  // Rounds 1-3 with delta === 0 do not fire prematurely; round 4 (3 rounds since anchor) falls back and triggers
+  const q1 = runCli(['grill-question', 'static-topic'], { cwd, env: {}, now: t0 });
+  const q2 = runCli(['grill-question', 'static-topic'], { cwd, env: {}, now: t0 });
+  const q3 = runCli(['grill-question', 'static-topic'], { cwd, env: {}, now: t0 });
+  const q4 = runCli(['grill-question', 'static-topic'], { cwd, env: {}, now: t0 });
+
+  assert.doesNotMatch(q1.stdout, /# 中程召回与校准/);
+  assert.doesNotMatch(q2.stdout, /# 中程召回与校准/);
+  assert.doesNotMatch(q3.stdout, /# 中程召回与校准/);
+  assert.match(q4.stdout.split('\n')[0], /【中程召回：距上次核心引导已连续 3 轮；下方含漂移校准与完整流程，请完整阅读】/);
+  assert.match(q4.stdout, /# 中程召回与校准/);
+
+  // After reanchor reset, crossing 30 minutes with delta === 0 also triggers on 2nd question
+  const t35 = new Date('2026-12-28T12:35:00.000Z');
+  const q5 = runCli(['grill-question', 'static-topic'], { cwd, env: {}, now: t35 });
+  const q6 = runCli(['grill-question', 'static-topic'], { cwd, env: {}, now: t35 });
+  assert.doesNotMatch(q5.stdout, /# 中程召回与校准/);
+  assert.match(q6.stdout.split('\n')[0], /【中程召回：距上次核心引导已过 35 分钟；下方含漂移校准与完整流程，请完整阅读】/);
+});
+
+test('ja grill <dir> and ja grill-question do not repeat session ID nagging when env has no session', () => {
+  const cwd = makeTempDir();
+  const entry = runCli(['grill'], { cwd, env: {} });
+  assert.match(entry.stdout, /勿填待续谈的历史会话/);
+
+  const start = runCli(['grill', 'quiet-topic'], { cwd, env: {} });
+  assert.doesNotMatch(start.stdout, /会话提示/);
+
+  const q1 = runCli(['grill-question', 'quiet-topic'], { cwd, env: {} });
+  assert.doesNotMatch(q1.stdout, /会话提示/);
+});
+
+test('Claude Code real context tokens use 50k threshold (no spam at 20k) and trigger immediately on compaction drop', () => {
+  const cwd = makeTempDir();
+  const claudeDir = makeTempDir();
+  const sessionId = 'cc-tok-test';
+  const projDir = path.join(claudeDir, 'projects', 'D--Workspace-demo');
+  fs.mkdirSync(projDir, { recursive: true });
+  const logPath = path.join(projDir, `${sessionId}.jsonl`);
+
+  const mkAssistant = (inp, cacheCreate, cacheRead, model = 'anthropic/claude-sonnet-5.6') =>
+    JSON.stringify({
+      type: 'assistant',
+      message: {
+        model,
+        usage: {
+          input_tokens: inp,
+          cache_creation_input_tokens: cacheCreate,
+          cache_read_input_tokens: cacheRead,
+          output_tokens: 200
+        }
+      }
+    });
+
+  // Start at 48k context tokens (with <synthetic> trailing row that must be ignored)
+  fs.writeFileSync(
+    logPath,
+    `${mkAssistant(2, 1855, 46566)}\n${mkAssistant(1, 0, 0, '<synthetic>')}\n`,
+    'utf8'
+  );
+  const env = { CLAUDE_CODE_SESSION_ID: sessionId, CLAUDE_CONFIG_DIR: claudeDir };
+  const t0 = new Date('2026-12-29T10:00:00.000Z');
+  const t5m = new Date('2026-12-29T10:05:00.000Z');
+  const t10m = new Date('2026-12-29T10:10:00.000Z');
+
+  assert.equal(CONTEXT_TOKEN_REANCHOR_DELTA, 50_000);
+  assert.equal(extractContextTokens(logPath), 48423);
+
+  runCli(['grill', 'tok-topic'], { cwd, env, now: t0 });
+
+  // Round 1 (+25k tokens, even with >200 KB file padding): full grill-question, NO reanchor
+  fs.appendFileSync(logPath, `${' '.repeat(220 * 1024)}\n${mkAssistant(3, 25000, 48420)}\n`, 'utf8');
+  const q1 = runCli(['grill-question', 'tok-topic'], { cwd, env, now: t0 });
+  assert.doesNotMatch(q1.stdout, /# 中程召回与校准/);
+  assert.match(q1.stdout, /# 发问前卡点/);
+
+  // Round 2 (+38k tokens < 50k): brief intermediate receipt, NO reanchor!
+  fs.appendFileSync(logPath, `${mkAssistant(3, 13000, 73423)}\n`, 'utf8');
+  const q2 = runCli(['grill-question', 'tok-topic'], { cwd, env, now: t0 });
+  assert.doesNotMatch(q2.stdout, /# 中程召回与校准/);
+  assert.match(q2.stdout, /# 发问前快检/);
+  assert.match(q2.stdout, /\+38k \/ 50k tokens/);
+
+  // Round 3 (+55k tokens >= 50k): triggers reanchor + full grill-question!
+  fs.appendFileSync(logPath, `${mkAssistant(3, 17000, 86423)}\n`, 'utf8');
+  const q3 = runCli(['grill-question', 'tok-topic'], { cwd, env, now: t0 });
+  assert.match(q3.stdout.split('\n')[0], /【中程召回：会话上下文已增长 55k tokens；下方含漂移校准与完整流程，请完整阅读】/);
+  assert.match(q3.stdout, /# 中程召回与校准/);
+  assert.match(q3.stdout, /# 发问前卡点/);
+
+  // Compaction drop (103k -> 45k tokens) triggers IMMEDIATELY even on first round after anchor!
+  fs.appendFileSync(logPath, `${mkAssistant(2, 5000, 40000)}\n`, 'utf8');
+  const q4 = runCli(['grill-question', 'tok-topic'], { cwd, env, now: t5m });
+  assert.match(q4.stdout.split('\n')[0], /【中程召回：会话上下文已压缩（103k → 45k tokens）；下方含漂移校准与完整流程，请完整阅读】/);
+  assert.match(q4.stdout, /# 中程召回与校准/);
+
+  // Normal round after compaction anchor (+12k tokens) uses brief receipt
+  fs.appendFileSync(logPath, `${mkAssistant(2, 12000, 45000)}\n`, 'utf8');
+  const q5 = runCli(['grill-question', 'tok-topic'], { cwd, env, now: t10m });
+  assert.doesNotMatch(q5.stdout, /# 中程召回与校准/);
+  assert.match(q5.stdout, /# 发问前卡点/);
+});
+
+test('Codex token_count and DSH uncompressed usage extract real context tokens without double-counting cache', () => {
+  const dir = makeTempDir();
+  const codexLog = path.join(dir, 'codex.jsonl');
+  fs.writeFileSync(
+    codexLog,
+    `${JSON.stringify({
+      type: 'event_msg',
+      payload: {
+        type: 'token_count',
+        info: {
+          last_token_usage: {
+            input_tokens: 240942,
+            cached_input_tokens: 239369,
+            output_tokens: 785,
+            total_tokens: 241727
+          }
+        }
+      }
+    })}\n`,
+    'utf8'
+  );
+  assert.equal(extractContextTokens(codexLog), 240942);
+
+  const dshLog = path.join(dir, 'dsh.jsonl');
+  fs.writeFileSync(
+    dshLog,
+    `${JSON.stringify({
+      type: 'step/end',
+      data: { usage: { inputTokens: 21102, cacheReadTokens: 21760, outputTokens: 279, totalTokens: 43141 } }
+    })}\n`,
+    'utf8'
+  );
+  assert.equal(extractContextTokens(dshLog), 42862);
+});
+
+test('Same-turn retry within 60s re-emits grill-reanchor.md once without infinite looping', () => {
+  const cwd = makeTempDir();
+  const t0 = new Date('2026-12-29T12:00:00.000Z');
+  const t15s = new Date('2026-12-29T12:00:15.000Z');
+  const t25s = new Date('2026-12-29T12:00:25.000Z');
+
+  runCli(['grill', 'retry-topic'], { cwd, env: {}, now: t0 });
+  runCli(['grill-question', 'retry-topic'], { cwd, env: {}, now: t0 });
+  runCli(['grill-question', 'retry-topic'], { cwd, env: {}, now: t0 });
+  runCli(['grill-question', 'retry-topic'], { cwd, env: {}, now: t0 });
+
+  // 4th call triggers reanchor
+  const q4 = runCli(['grill-question', 'retry-topic'], { cwd, env: {}, now: t0 });
+  assert.match(q4.stdout, /# 中程召回与校准/);
+
+  // Immediate retry 15s later (e.g. after truncated output) STILL emits grill-reanchor.md!
+  const retry1 = runCli(['grill-question', 'retry-topic'], { cwd, env: {}, now: t15s });
+  assert.match(retry1.stdout.split('\n')[0], /【中程召回（补读）：距上次核心引导已连续 3 轮；下方含漂移校准与完整流程，请完整阅读】/);
+  assert.match(retry1.stdout, /# 中程召回与校准/);
+
+  // A 2nd retry 10s later does NOT loop
+  const retry2 = runCli(['grill-question', 'retry-topic'], { cwd, env: {}, now: t25s });
+  assert.doesNotMatch(retry2.stdout, /# 中程召回与校准/);
+});
+
+test('Byte shrinkage (delta < 0) triggers immediate reanchor when token usage is absent', () => {
+  const cwd = makeTempDir();
+  const logPath = path.join(makeTempDir(), 'compactable.jsonl');
+  fs.writeFileSync(logPath, 'a'.repeat(120 * 1024), 'utf8');
+  const t0 = new Date('2026-12-29T12:00:00.000Z');
+
+  runCli(['grill', 'shrink-topic', logPath], { cwd, env: {}, now: t0 });
+  fs.writeFileSync(logPath, 'a'.repeat(30 * 1024), 'utf8');
+
+  const q1 = runCli(['grill-question', 'shrink-topic'], { cwd, env: {}, now: t0 });
+  assert.match(q1.stdout.split('\n')[0], /【中程召回：会话日志已缩容或压缩；下方含漂移校准与完整流程，请完整阅读】/);
+  assert.match(q1.stdout, /# 中程召回与校准/);
 });
