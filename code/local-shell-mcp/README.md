@@ -2,6 +2,8 @@
 
 为 Windows 官方 Gemini 桌面端提供的本机 MCP 服务：Gemini 经公网 HTTPS 调用本机 PowerShell、管理长任务，并可通过可选入口读写文件。它是个人使用的自定义 MCP 应用，不是要发布到 Google Connected Apps 目录的通用连接器。
 
+> 要在另一台 Windows 11 电脑上由 AI 辅助配置，见 [SETUP.md](./SETUP.md)。本文件保留为功能、参数和技术参考。
+
 ## 组成
 
 ```text
@@ -119,6 +121,8 @@ pm2 logs local-shell-mcp
 正在手工运行时不要同时用 PM2 启动（端口会冲突）；切换前先停掉手工进程。
 
 ## 连接 Gemini
+
+> 完整的本地准备、手动 OAuth 客户端生成和配置流程见 [SETUP.md](./SETUP.md)。本节只列 Gemini 中的连接步骤。
 
 ### Shell 入口（旧）
 
