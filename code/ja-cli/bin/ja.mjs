@@ -252,7 +252,8 @@ function appendSessionJsonl(filePath, entry) {
 function inheritSessionFromLatestGrill(rows) {
   for (let i = rows.length - 1; i >= 0; i -= 1) {
     const row = rows[i];
-    if (row.cmd === 'grill' && (row.id || row.path)) {
+    if (row.cmd === 'grill') {
+      if (!row.id && !row.path) return null;
       return {
         host: row.host ?? null,
         id: row.id ?? null,

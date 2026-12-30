@@ -494,3 +494,26 @@ test('Byte shrinkage (delta < 0) triggers immediate reanchor when token usage is
   assert.match(q1.stdout.split('\n')[0], /【中程召回：会话日志已缩容或压缩；下方含漂移校准与完整流程，请完整阅读】/);
   assert.match(q1.stdout, /# 中程召回与校准/);
 });
+
+test('Re-entering ja grill without session arg does not resurrect an older session path on grill-question', () => {
+  const cwd = makeTempDir();
+  const oldLog = path.join(makeTempDir(), 'old-session.jsonl');
+  fs.writeFileSync(oldLog, 'x'.repeat(20 * 1024), 'utf8');
+  const t0 = new Date('2026-12-28T12:00:00.000Z');
+  const t1 = new Date('2026-12-29T14:00:00.000Z');
+
+  runCli(['grill', 'reopen-topic', oldLog], { cwd, env: {}, now: t0 });
+  runCli(['grill', 'reopen-topic'], { cwd, env: {}, now: t1 });
+  runCli(['grill-question', 'reopen-topic'], { cwd, env: {}, now: t1 });
+
+  const rows = fs
+    .readFileSync(path.join(cwd, '.ja', 'notes', 'reopen-topic', 'sessions.jsonl'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l));
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].path, oldLog);
+  assert.equal(rows[1].path, null);
+  assert.equal(rows[2].path, null);
+  assert.equal(rows[2].host, null);
+});
