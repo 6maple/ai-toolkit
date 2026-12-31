@@ -167,12 +167,12 @@ test('Codex env respects CODEX_HOME and locates rollout jsonl', () => {
   assert.equal(row.bytes, 2048);
 });
 
-test('Manual 2nd arg session path (DSH .zstd) is inherited by grill-question and uses 25 KB threshold', () => {
+test('Manual --session arg path (DSH .zstd) is inherited by grill-question and uses 25 KB threshold', () => {
   const cwd = makeTempDir();
   const fakeDsh = path.join(makeTempDir(), 'session.v4.jsonl.zstd');
   fs.writeFileSync(fakeDsh, Buffer.alloc(5 * 1024));
 
-  runCli(['grill', 'dsh-topic', fakeDsh], { cwd, env: {} });
+  runCli(['grill', 'dsh-topic', '--session', fakeDsh], { cwd, env: {} });
 
   // First question without passing arg2 -> inherits fakeDsh!
   fs.writeFileSync(fakeDsh, Buffer.alloc(10 * 1024));
@@ -327,7 +327,7 @@ test('Static/non-growing manual session file falls back to 3 rounds or 30 minute
   fs.writeFileSync(staticLog, 'x'.repeat(50 * 1024), 'utf8');
   const t0 = new Date('2026-12-28T12:00:00.000Z');
 
-  runCli(['grill', 'static-topic', staticLog], { cwd, env: {}, now: t0 });
+  runCli(['grill', 'static-topic', '--session', staticLog], { cwd, env: {}, now: t0 });
 
   // Rounds 1-3 with delta === 0 do not fire prematurely; round 4 (3 rounds since anchor) falls back and triggers
   const q1 = runCli(['grill-question', 'static-topic'], { cwd, env: {}, now: t0 });
@@ -498,7 +498,7 @@ test('Byte shrinkage (delta < 0) triggers immediate reanchor when token usage is
   fs.writeFileSync(logPath, 'a'.repeat(120 * 1024), 'utf8');
   const t0 = new Date('2026-12-29T12:00:00.000Z');
 
-  runCli(['grill', 'shrink-topic', logPath], { cwd, env: {}, now: t0 });
+  runCli(['grill', 'shrink-topic', '--session', logPath], { cwd, env: {}, now: t0 });
   fs.writeFileSync(logPath, 'a'.repeat(30 * 1024), 'utf8');
 
   const q1 = runCli(['grill-question', 'shrink-topic'], { cwd, env: {}, now: t0 });
@@ -513,7 +513,7 @@ test('Re-entering ja grill without session arg does not resurrect an older sessi
   const t0 = new Date('2026-12-28T12:00:00.000Z');
   const t1 = new Date('2026-12-29T14:00:00.000Z');
 
-  runCli(['grill', 'reopen-topic', oldLog], { cwd, env: {}, now: t0 });
+  runCli(['grill', 'reopen-topic', '--session', oldLog], { cwd, env: {}, now: t0 });
   runCli(['grill', 'reopen-topic'], { cwd, env: {}, now: t1 });
   runCli(['grill-question', 'reopen-topic'], { cwd, env: {}, now: t1 });
 
@@ -745,8 +745,8 @@ test('ja memory digest short-circuits when empty, skips 进行中 notes, and fil
   runCli(['grill', 'wip-note'], { cwd, env: {}, homedir: fakeHome, now: t0 });
   runCli(['grill-close', 'wip-note'], { cwd, env: {}, homedir: fakeHome, now: t0 }); // still 进行中
 
-  runCli(['grill', 'done-note', readableLog], { cwd, env: {}, homedir: fakeHome, now: t0 });
-  runCli(['grill-close', 'done-note', zstdLog], { cwd, env: {}, homedir: fakeHome, now: t0 });
+  runCli(['grill', 'done-note', '--session', readableLog], { cwd, env: {}, homedir: fakeHome, now: t0 });
+  runCli(['grill-close', 'done-note', '--session', zstdLog], { cwd, env: {}, homedir: fakeHome, now: t0 });
   const doneNotePath = path.join(cwd, '.ja', 'notes', 'done-note', 'NOTE.md');
   fs.writeFileSync(
     doneNotePath,
@@ -1124,4 +1124,94 @@ test('auditMemoryDirectory expands ~ in external memory paths and catches broken
   });
   assert.equal(submitRes.exitCode, 1);
   assert.match(submitRes.stderr, /L1 专题坏链：projects\/demo\/MEMORY\.md → topics\/missing\.md/);
+});
+
+test('ja grill* rejects extra positional args and empty --session, and ja memory digest/tidy reject extra args', () => {
+  const cwd = makeTempDir();
+  const fakeHome = makeTempDir();
+  initTestMemoryHome(fakeHome);
+
+  const extraGrill = runCli(['grill', 'auth-flow', '/jr'], { cwd, env: {}, homedir: fakeHome });
+  assert.equal(extraGrill.exitCode, 1);
+  assert.match(extraGrill.stderr, /收到多余位置参数 "\/jr"/);
+  assert.match(extraGrill.stderr, /--session/);
+
+  const emptySession = runCli(['grill', 'auth-flow', '--session='], { cwd, env: {}, homedir: fakeHome });
+  assert.equal(emptySession.exitCode, 1);
+  assert.match(emptySession.stderr, /取值不能为空/);
+
+  assert.equal(runCli(['grill', 'auth-flow'], { cwd, env: {}, homedir: fakeHome }).exitCode, 0);
+  const extraQ = runCli(['grill-question', 'auth-flow', 'extra'], { cwd, env: {}, homedir: fakeHome });
+  assert.equal(extraQ.exitCode, 1);
+  assert.match(extraQ.stderr, /收到多余位置参数 "extra"/);
+
+  const extraDigest = runCli(['memory', 'digest', 'extra'], { cwd, env: {}, homedir: fakeHome });
+  assert.equal(extraDigest.exitCode, 1);
+  assert.match(extraDigest.stderr, /`ja memory digest` 不接受额外参数/);
+
+  const extraTidy = runCli(['memory', 'tidy', '--bad'], { cwd, env: {}, homedir: fakeHome });
+  assert.equal(extraTidy.exitCode, 1);
+  assert.match(extraTidy.stderr, /`ja memory tidy` 不接受额外参数/);
+});
+
+test('ja memory tidy embeds capped read-only diff for tracked and untracked uncommitted global/ edits', () => {
+  const fakeHome = makeTempDir();
+  const memDir = initTestMemoryHome(fakeHome, { withGit: true });
+
+  fs.appendFileSync(path.join(memDir, 'global', 'USER.md'), '- 新增未提交全局测试规则。\n', 'utf8');
+  fs.writeFileSync(path.join(memDir, 'global', 'topics', 'brand-new.md'), '# brand new\n', 'utf8');
+
+  const tidyRes = runCli(['memory', 'tidy'], { cwd: fakeHome, env: {}, homedir: fakeHome });
+  assert.equal(tidyRes.exitCode, 0);
+  assert.match(tidyRes.stdout, /检测到既有未提交 `global\/` 改动（global\/USER\.md、global\/topics\/brand-new\.md）/);
+  assert.match(tidyRes.stdout, /~~~~diff/);
+  assert.match(tidyRes.stdout, /\+- 新增未提交全局测试规则。/);
+  assert.match(tidyRes.stdout, /\[新增文件\] global\/topics\/brand-new\.md/);
+});
+
+test('ja memory tidy handles tilde fence collision, empty net-zero diff fallback, and unborn HEAD AM state', () => {
+  const git = (dir, args) =>
+    execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+  // 1. Dynamic fence length avoids premature closure when global/ context contains `~~~~`
+  const homeFence = makeTempDir();
+  const memFence = initTestMemoryHome(homeFence, { withGit: true });
+  const userPath = path.join(memFence, 'global', 'USER.md');
+  fs.appendFileSync(userPath, '~~~~\nexample\n~~~~\n', 'utf8');
+  git(memFence, ['add', 'global/USER.md']);
+  git(memFence, ['commit', '-m', 'chore: add tilde block']);
+  fs.appendFileSync(userPath, '- 紧邻四波浪线的新改动。\n', 'utf8');
+
+  const fenceRes = runCli(['memory', 'tidy'], { cwd: homeFence, env: {}, homedir: homeFence });
+  assert.equal(fenceRes.exitCode, 0);
+  assert.match(fenceRes.stdout, /~~~~~diff/);
+  assert.match(fenceRes.stdout, /\+- 紧邻四波浪线的新改动。/);
+
+  // 2. Empty net-zero diff (staged change reverted in working tree -> MM with empty `git diff HEAD`) falls back warning text
+  const homeEmpty = makeTempDir();
+  const memEmpty = initTestMemoryHome(homeEmpty, { withGit: true });
+  const emptyUser = path.join(memEmpty, 'global', 'USER.md');
+  const origContent = fs.readFileSync(emptyUser, 'utf8');
+  fs.writeFileSync(emptyUser, `${origContent}- temp\n`, 'utf8');
+  git(memEmpty, ['add', 'global/USER.md']);
+  fs.writeFileSync(emptyUser, origContent, 'utf8');
+
+  const emptyRes = runCli(['memory', 'tidy'], { cwd: homeEmpty, env: {}, homedir: homeEmpty });
+  assert.equal(emptyRes.exitCode, 0);
+  assert.match(emptyRes.stdout, /须先读取对应文件并附 `--global-reason`/);
+  assert.doesNotMatch(emptyRes.stdout, /核对下方只读 diff/);
+
+  // 3. Unborn HEAD (no commits yet) with AM state shows BOTH staged and unstaged edits
+  const homeUnborn = makeTempDir();
+  const memUnborn = initTestMemoryHome(homeUnborn, { withGit: false });
+  git(memUnborn, ['init']);
+  const unbornUser = path.join(memUnborn, 'global', 'USER.md');
+  fs.appendFileSync(unbornUser, '- 已暂存条目。\n', 'utf8');
+  git(memUnborn, ['add', 'global/USER.md']);
+  fs.appendFileSync(unbornUser, '- 未暂存补充条目。\n', 'utf8');
+
+  const unbornRes = runCli(['memory', 'tidy'], { cwd: homeUnborn, env: {}, homedir: homeUnborn });
+  assert.equal(unbornRes.exitCode, 0);
+  assert.match(unbornRes.stdout, /\+- 已暂存条目。/);
+  assert.match(unbornRes.stdout, /\+- 未暂存补充条目。/);
 });

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,7 +24,18 @@ const PROMPTS_DIR = path.resolve(__dirname, '..', 'prompts');
 const SKILL_MD_PATH = path.resolve(__dirname, '..', '..', '..', 'skills', 'jr', 'SKILL.md');
 
 const PR_JSON_FIELDS =
-  'number,title,state,isDraft,url,baseRefName,baseRefOid,headRefName,headRefOid,updatedAt';
+  'number,title,state,isDraft,url,baseRefName,baseRefOid,headRefName,headRefOid,updatedAt,additions,deletions,changedFiles';
+
+function formatPrSizeLine(prData) {
+  if (
+    typeof prData?.changedFiles === 'number' &&
+    typeof prData?.additions === 'number' &&
+    typeof prData?.deletions === 'number'
+  ) {
+    return `- 改动规模：${prData.changedFiles} 文件（+${prData.additions} / -${prData.deletions}）`;
+  }
+  return null;
+}
 
 function readPrompt(name) {
   return fs.readFileSync(path.join(PROMPTS_DIR, name), 'utf8').trimEnd();
@@ -270,7 +282,28 @@ function formatPositionalError(positionals, usageLine, extraHint = '') {
   return `${extraPrefix}${usageLine}${suffix}\n`;
 }
 
-function resolvePrViaGh({ parsed, explicitGhUser, savedGhUser, cwd, env, execGh }) {
+function buildGhTokenEnv(env, host, token) {
+  if (typeof token !== 'string' || token.length === 0) return env;
+  const { primary, secondary } = ghTokenEnvName(host);
+  const nextEnv = {};
+  for (const [k, v] of Object.entries(env)) {
+    const upper = k.toUpperCase();
+    if (upper === primary || upper === secondary) continue;
+    nextEnv[k] = v;
+  }
+  nextEnv[primary] = token;
+  return nextEnv;
+}
+
+function resolvePrViaGh({
+  parsed,
+  explicitGhUser,
+  savedGhUser,
+  allowFallback = true,
+  cwd,
+  env,
+  execGh
+}) {
   const verRes = execGh(['--version'], { cwd, env, timeoutMs: 5000 });
   if (verRes.error || verRes.status !== 0) {
     return {
@@ -292,12 +325,7 @@ function resolvePrViaGh({ parsed, explicitGhUser, savedGhUser, cwd, env, execGh 
   };
 
   const runViewWithToken = (tokenOrNull) => {
-    let childEnv = env;
-    if (typeof tokenOrNull === 'string' && tokenOrNull.length > 0) {
-      const { primary, secondary } = ghTokenEnvName(host);
-      childEnv = { ...env, [primary]: tokenOrNull };
-      delete childEnv[secondary];
-    }
+    const childEnv = buildGhTokenEnv(env, host, tokenOrNull);
     const res = execGh(buildViewArgs(), { cwd, env: childEnv, timeoutMs: 10000 });
     if (res.error || res.status !== 0) {
       return { ok: false, kind: classifyGhError(res), summary: summarizeStderr(res) };
@@ -364,7 +392,7 @@ function resolvePrViaGh({ parsed, explicitGhUser, savedGhUser, cwd, env, execGh 
         exitCode: 2
       };
     }
-    return { data: viewRes.data, matchedGhUser: explicitGhUser };
+    return { data: viewRes.data, matchedGhUser: explicitGhUser, matchedToken: tokRes.token };
   }
 
   const tried = [];
@@ -377,7 +405,7 @@ function resolvePrViaGh({ parsed, explicitGhUser, savedGhUser, cwd, env, execGh 
       tried.push(savedGhUser);
       const viewRes = runViewWithToken(tokRes.token);
       if (viewRes.ok) {
-        return { data: viewRes.data, matchedGhUser: savedGhUser };
+        return { data: viewRes.data, matchedGhUser: savedGhUser, matchedToken: tokRes.token };
       }
       if (viewRes.kind === 'no_repo_context' || viewRes.kind === 'network') {
         return fatalResult(viewRes.kind, viewRes.summary, tried);
@@ -389,12 +417,20 @@ function resolvePrViaGh({ parsed, explicitGhUser, savedGhUser, cwd, env, execGh 
     tried.push('默认凭证');
     const viewRes = runViewWithToken(null);
     if (viewRes.ok) {
-      return { data: viewRes.data, matchedGhUser: null };
+      return { data: viewRes.data, matchedGhUser: null, matchedToken: null };
     }
     if (viewRes.kind === 'no_repo_context' || viewRes.kind === 'network') {
       return fatalResult(viewRes.kind, viewRes.summary, tried);
     }
     lastSummary = viewRes.summary;
+  }
+
+  if (!allowFallback) {
+    const acctLabel = savedGhUser ? `绑定账号 "${savedGhUser}"` : '默认凭证';
+    return {
+      error: `错误：使用${acctLabel}校验远端 PR 失败（${lastSummary || '凭证不可用'}）。为避免误用其他账号对外写入，已禁止自动切换账号；请重新登录后重试，或显式附加 --gh-user <账号>。`,
+      exitCode: 2
+    };
   }
 
   // Fallback: query `gh auth status --json hosts` and poll remaining valid keyring accounts
@@ -445,7 +481,7 @@ function resolvePrViaGh({ parsed, explicitGhUser, savedGhUser, cwd, env, execGh 
     tried.push(login);
     const viewRes = runViewWithToken(tokRes.token);
     if (viewRes.ok) {
-      return { data: viewRes.data, matchedGhUser: login };
+      return { data: viewRes.data, matchedGhUser: login, matchedToken: tokRes.token };
     }
     if (viewRes.kind === 'no_repo_context' || viewRes.kind === 'network') {
       return fatalResult(viewRes.kind, viewRes.summary, tried);
@@ -488,6 +524,33 @@ function extractCanonicalPrIdentity(prData, fallbackHost) {
   };
 }
 
+const POST_CLOSE_STAGES = new Set(['comment', 'approve']);
+
+function removeStaleCommentFile(reviewDir) {
+  const commentPath = path.join(reviewDir, 'COMMENT.md');
+  try {
+    if (fs.existsSync(commentPath)) {
+      fs.rmSync(commentPath, { force: true });
+    }
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+export function detectCommentLeak(body) {
+  if (!body) return null;
+  const patterns = [
+    /(?:^|[^A-Za-z0-9_])([A-Za-z]:[\\/](?:Users|Workspace|Cache)[\\/][^\s`"')\]>]+)/i,
+    /(?:^|[^A-Za-z0-9_/:])(\/Users\/[^\s/]+\/[^\s`"')\]>]+)/,
+    /(?:^|[^A-Za-z0-9_.-])(\.ja[\\/](?:reviews|notes|memory)[\\/][^\s`"')\]>]*)/i
+  ];
+  for (const re of patterns) {
+    const m = re.exec(body);
+    if (m) return m[1];
+  }
+  return null;
+}
+
 function splitRounds(rows) {
   let lastCloseIdx = -1;
   for (let i = rows.length - 1; i >= 0; i -= 1) {
@@ -496,10 +559,18 @@ function splitRounds(rows) {
       break;
     }
   }
+  const tail = rows.slice(lastCloseIdx + 1);
+  const postCloseRows = [];
+  let openStart = 0;
+  while (openStart < tail.length && POST_CLOSE_STAGES.has(tail[openStart].stage)) {
+    postCloseRows.push(tail[openStart]);
+    openStart += 1;
+  }
   return {
     lastCloseIdx,
     prevCloseRow: lastCloseIdx >= 0 ? rows[lastCloseIdx] : null,
-    currentRoundRows: rows.slice(lastCloseIdx + 1)
+    postCloseRows,
+    currentRoundRows: tail.slice(openStart)
   };
 }
 
@@ -550,6 +621,51 @@ function buildDesignNoteSkeleton({ reviewId, today }) {
     '## 替代形态与取舍记录',
     ''
   ].join('\n');
+}
+
+export function findUncheckedSlices(noteText) {
+  if (!noteText) return [];
+  const unchecked = [];
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let inSlicesSection = false;
+  for (const line of noteText.split(/\r?\n/)) {
+    if (!inFence) {
+      const openMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+      if (openMatch && !(openMatch[1][0] === '`' && line.slice(openMatch[0].length).includes('`'))) {
+        inFence = true;
+        fenceChar = openMatch[1][0];
+        fenceLen = openMatch[1].length;
+        continue;
+      }
+    } else {
+      const closeRe = fenceChar === '`' ? /^\s*(`{3,})\s*$/ : /^\s*(~{3,})\s*$/;
+      const closeMatch = closeRe.exec(line);
+      if (closeMatch && closeMatch[1].length >= fenceLen) {
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+      }
+      continue;
+    }
+    const heading = /^(#{1,6})\s+(.+?)\s*$/.exec(line);
+    if (heading) {
+      if (heading[1] === '##' && heading[2].trim() === '切片清单') {
+        inSlicesSection = true;
+      } else if (heading[1].length <= 2) {
+        inSlicesSection = false;
+      }
+      continue;
+    }
+    if (!inSlicesSection) continue;
+    const m = /^\s*-\s*\[\s\]\s*(.*)$/.exec(line);
+    if (m) {
+      const label = m[1].trim().slice(0, 60) || '(未命名切片)';
+      unchecked.push(label);
+    }
+  }
+  return unchecked;
 }
 
 function listExistingReviews(reviewsRoot) {
@@ -614,7 +730,9 @@ function renderListCommand(reviewsRoot, filterType, env, homedir) {
     lines.push('');
     for (const item of filtered) {
       const statusText =
-        item.stage === 'close' ? '已收尾 (close)' : `进行中 (${item.stage})`;
+        item.stage === 'close' || POST_CLOSE_STAGES.has(item.stage)
+          ? `已收尾 (${item.stage})`
+          : `进行中 (${item.stage})`;
       const dateText = item.ts ? item.ts.slice(0, 10) : '未知日期';
       const detailParts = [];
       if (item.prUrl) detailParts.push(item.prUrl);
@@ -812,6 +930,7 @@ export function runJrCli(argv, options = {}) {
 
       if (forceFull && digCount === 0) {
         // Explicitly upgrade current unclosed map to full re-review at latest Head
+        removeStaleCommentFile(reviewDir);
         isDeltaMode = false;
         promptFile = 'jr-map.md';
         const mapEntry = {
@@ -933,14 +1052,18 @@ export function runJrCli(argv, options = {}) {
           `- 评审标识：\`${reviewId}\``,
           `- 审查类型：远端 PR（\`pr\`）`,
           `- PR 链接：${prData.url}`,
-          `- PR 标题：${prData.title}（状态：${prData.state}${prData.isDraft ? ', Draft' : ''}）`,
-          `- 已审基准 SHA：\`${prevCloseRow.reviewed_sha}\`${gapStr}`,
+          `- PR 标题：${prData.title}（状态：${prData.state}${prData.isDraft ? ', Draft' : ''}）`
+        ];
+        const noChangeSizeLine = formatPrSizeLine(prData);
+        if (noChangeSizeLine) noChangeLines.push(noChangeSizeLine);
+        noChangeLines.push(`- 已审基准 SHA：\`${prevCloseRow.reviewed_sha}\`${gapStr}`);
+        const ghHint = formatGhCommandHint(effectiveGhUser, host);
+        if (ghHint) noChangeLines.push(`- ${ghHint}`);
+        noChangeLines.push(
           `- 评审笔记：\`${notePath}\``,
           `- 下一步：无需增量复核（如需基于同一提交重头全量审，运行 \`jr pr ${prData.url} --force\`）`,
           `- 当前日期：${today}`
-        ];
-        const ghHint = formatGhCommandHint(effectiveGhUser, host);
-        if (ghHint) noChangeLines.splice(noChangeLines.length - 3, 0, `- ${ghHint}`);
+        );
         return {
           exitCode: 0,
           stdout: `${noChangeLines.join('\n')}\n`,
@@ -948,6 +1071,7 @@ export function runJrCli(argv, options = {}) {
         };
       }
 
+      removeStaleCommentFile(reviewDir);
       isDeltaMode = !forceFull;
       promptFile = forceFull ? 'jr-map.md' : 'jr-map-delta.md';
       const mapEntry = {
@@ -1012,6 +1136,8 @@ export function runJrCli(argv, options = {}) {
       `- PR 链接：${prData.url}`,
       `- PR 标题：${prData.title}（状态：${prData.state}${prData.isDraft ? ', Draft' : ''}）`
     ];
+    const prSizeLine = formatPrSizeLine(prData);
+    if (prSizeLine) metaLines.push(prSizeLine);
     if (lockedBaseHeadSha) {
       metaLines.push(
         `- 本轮锁定基线：\`${prData.baseRefName}\`（\`${lockedBaseSha}\`）`,
@@ -1264,7 +1390,7 @@ export function runJrCli(argv, options = {}) {
         ? localActiveDigCount > 0
           ? `\`jr dig ${reviewId}\`（仍有未核切片时）或 \`jr close ${reviewId}\`（切片均已 \`- [x]\` 时）`
           : `\`jr dig ${reviewId}\``
-        : `\`jr close ${reviewId}\``;
+        : `\`jr close ${reviewId}\`（大型方案分批查证中途需校准时可重跑 \`jr design ${reviewId}\`）`;
     const typeLabel =
       subcmd === 'local' ? '本地有代码改动（`local`）' : '方案与架构设计（`design`）';
     const metaLines = [
@@ -1367,32 +1493,62 @@ export function runJrCli(argv, options = {}) {
     const priorDigRows = currentRoundRows.filter((r) => r.stage === 'dig');
 
     let digMetaSuffix = '';
+    let digGhUser = null;
+    let digPrHost = 'github.com';
+    let digPrRepo = null;
+    let lockedBaseSha = null;
+    let movedResume = null;
     if (targetType === 'pr') {
       const latestMapRow = [...currentRoundRows].reverse().find((r) => r.stage === 'map');
-      const digGhUser =
+      const fallbackPrRow = [...prevRows].reverse().find((r) => r.repo);
+      digGhUser =
         [...currentRoundRows].reverse().find((r) => typeof r.gh_user === 'string' && r.gh_user)
           ?.gh_user ??
         (latestMapRow
           ? null
           : ([...prevRows].reverse().find((r) => typeof r.gh_user === 'string' && r.gh_user)
               ?.gh_user ?? null));
-      const digPrHost =
+      digPrHost =
         [...currentRoundRows].reverse().find((r) => r.pr_host)?.pr_host ??
         [...prevRows].reverse().find((r) => r.pr_host)?.pr_host ??
         'github.com';
+      digPrRepo = latestMapRow?.repo ?? fallbackPrRow?.repo ?? null;
+      lockedBaseSha = latestMapRow?.base_sha ?? fallbackPrRow?.base_sha ?? null;
       if (digGhUser) {
         const hostTag = digPrHost !== 'github.com' ? ` (${digPrHost})` : '';
         digMetaSuffix += ` | gh 账号：\`${digGhUser}\`${hostTag}`;
       }
       const latestMapIdx = currentRoundRows.map((r) => r.stage).lastIndexOf('map');
       const postMapRows = latestMapIdx >= 0 ? currentRoundRows.slice(latestMapIdx + 1) : currentRoundRows;
-      const movedResume = [...postMapRows]
-        .reverse()
-        .find((r) => r.stage === 'resume' && r.start_head_sha && r.live_head_sha && r.live_head_sha !== r.start_head_sha);
+      movedResume =
+        [...postMapRows]
+          .reverse()
+          .find(
+            (r) =>
+              r.stage === 'resume' &&
+              r.start_head_sha &&
+              r.live_head_sha &&
+              r.live_head_sha !== r.start_head_sha
+          ) ?? null;
       if (movedResume) {
         digMetaSuffix += ` | 锁定基准：\`${movedResume.start_head_sha.slice(0, 8)}\`（勿用 \`gh pr diff\`）`;
       }
     }
+
+    const buildDigExtraLines = (includeGhTokenHint) => {
+      const extra = [];
+      if (includeGhTokenHint && digGhUser) {
+        const hint = formatGhCommandHint(digGhUser, digPrHost);
+        if (hint) extra.push(`> ${hint}`);
+      }
+      if (movedResume && digPrRepo && lockedBaseSha) {
+        const apiHostArg = digPrHost !== 'github.com' ? ` --hostname ${digPrHost}` : '';
+        extra.push(
+          `> 锁定基准取证：改用 \`gh api${apiHostArg} -H "Accept: application/vnd.github.v3.diff" repos/${digPrRepo}/compare/${lockedBaseSha}...${movedResume.start_head_sha}\`（404 或超限时在本地只读仓按原锁定 SHA 核对）。`
+        );
+      }
+      return extra;
+    };
 
     // First entry into `dig` in this round -> establish initial `dig` anchor and emit full `jr-dig.md`
     if (priorDigRows.length === 0) {
@@ -1410,10 +1566,13 @@ export function runJrCli(argv, options = {}) {
         reanchored: false
       });
 
-      const header = `当前评审：\`${reviewId}\`（${targetType}） | 笔记：\`${notePath}\`${digMetaSuffix} | 深挖第 1 批 | 日期：${today}`;
+      const headerLines = [
+        `当前评审：\`${reviewId}\`（${targetType}） | 笔记：\`${notePath}\`${digMetaSuffix} | 深挖第 1 批 | 日期：${today}`,
+        ...buildDigExtraLines(true)
+      ];
       return {
         exitCode: 0,
-        stdout: `${header}\n\n---\n\n${readPrompt('jr-dig.md')}\n`,
+        stdout: `${headerLines.join('\n')}\n\n---\n\n${readPrompt('jr-dig.md')}\n`,
         stderr: ''
       };
     }
@@ -1465,9 +1624,11 @@ export function runJrCli(argv, options = {}) {
     const alertPrefix = reanchorInfo.shouldReanchor
       ? `【${reanchorInfo.isRetryReanchor ? '中程召回（补读）' : '中程召回'}：${reanchorReasonText(reanchorInfo)}；请完整阅读下方校准与标准】 `
       : '';
-    const sections = [
-      `${alertPrefix}当前评审：\`${reviewId}\`（${targetType}） | 笔记：\`${notePath}\`${digMetaSuffix} | ${reanchorInfo.progressText} | 日期：${today}`
+    const digHeaderLines = [
+      `${alertPrefix}当前评审：\`${reviewId}\`（${targetType}） | 笔记：\`${notePath}\`${digMetaSuffix} | ${reanchorInfo.progressText} | 日期：${today}`,
+      ...buildDigExtraLines(reanchorInfo.shouldReanchor)
     ];
+    const sections = [digHeaderLines.join('\n')];
 
     if (reanchorInfo.shouldReanchor) {
       sections.push(readPrompt('jr-dig-reanchor.md'));
@@ -1528,16 +1689,19 @@ export function runJrCli(argv, options = {}) {
           ? 'jr-close-design.md'
           : 'jr-close-local.md';
 
-    // Idempotent replay when last valid record is already `close`
-    const lastValidRow = prevRows.length > 0 ? prevRows[prevRows.length - 1] : null;
-    if (lastValidRow && lastValidRow.stage === 'close') {
+    const commentPath = path.join(reviewDir, 'COMMENT.md');
+    const { lastCloseIdx, prevCloseRow, currentRoundRows } = splitRounds(prevRows);
+
+    // Idempotent replay when latest round is already closed (even after post-close comment/approve)
+    if (lastCloseIdx >= 0 && currentRoundRows.length === 0 && prevCloseRow) {
+      const restartCmd = targetType === 'pr' ? 'jr pr <PR>' : `jr ${targetType} ${reviewId}`;
       const replayMeta = [
-        `【幂等重放：本轮审查已于 ${lastValidRow.ts} 收尾（未重查远端；若需审查新改动请先运行 jr ${targetType} 开启新轮）】`,
-        `当前评审：\`${reviewId}\`（${targetType}） | 笔记：\`${notePath}\``
+        `【幂等重放：本轮审查已于 ${prevCloseRow.ts} 收尾（未重查远端；若需审查新改动请先运行 ${restartCmd} 开启新轮）】`,
+        `当前评审：\`${reviewId}\`（${targetType}） | 笔记：\`${notePath}\`${targetType === 'pr' ? ` | 评论草稿：\`${commentPath}\`` : ''}`
       ];
       if (targetType === 'pr') {
         replayMeta.push(
-          `已落盘基准：reviewed_sha=\`${lastValidRow.reviewed_sha || '未知'}\` | head_check=\`${lastValidRow.head_check || 'ok'}\` | head_moved=\`${Boolean(lastValidRow.head_moved)}\`${lastValidRow.live_head_sha ? ` | live_head_sha=\`${lastValidRow.live_head_sha}\`` : ''}${lastValidRow.pr_state ? ` | pr_state=${lastValidRow.pr_state}` : ''}`
+          `已落盘基准：reviewed_sha=\`${prevCloseRow.reviewed_sha || '未知'}\` | head_check=\`${prevCloseRow.head_check || 'ok'}\` | head_moved=\`${Boolean(prevCloseRow.head_moved)}\`${prevCloseRow.live_head_sha ? ` | live_head_sha=\`${prevCloseRow.live_head_sha}\`` : ''}${prevCloseRow.pr_state ? ` | pr_state=${prevCloseRow.pr_state}` : ''}`
         );
       }
       return {
@@ -1547,8 +1711,6 @@ export function runJrCli(argv, options = {}) {
       };
     }
 
-    const { currentRoundRows } = splitRounds(prevRows);
-
     // Deterministic workflow adherence gate
     if (targetType === 'pr' || targetType === 'local') {
       const hasDig = currentRoundRows.some((r) => r.stage === 'dig');
@@ -1557,6 +1719,19 @@ export function runJrCli(argv, options = {}) {
           exitCode: 1,
           stdout: '',
           stderr: `错误：评审 "${reviewId}" 本轮尚未执行 \`jr dig ${reviewId}\` 完成代码与影响面核验，请先运行 \`jr dig ${reviewId}\`。\n`
+        };
+      }
+      const uncheckedSlices = findUncheckedSlices(fs.readFileSync(notePath, 'utf8'));
+      if (uncheckedSlices.length > 0) {
+        const preview = uncheckedSlices
+          .slice(0, 3)
+          .map((s) => `\`${s}\``)
+          .join('、');
+        const more = uncheckedSlices.length > 3 ? ` 等共 ${uncheckedSlices.length} 项` : '';
+        return {
+          exitCode: 1,
+          stdout: '',
+          stderr: `错误：\`NOTE.md\` 的 \`## 切片清单\` 中仍有 ${uncheckedSlices.length} 个未完成切片（${preview}${more}），尚未写入 close。请先补查并标为 \`- [x]\`（或运行 \`jr dig ${reviewId}\` 继续深挖）后再运行 \`jr close ${reviewId}\`。\n`
         };
       }
     } else if (targetType === 'design') {
@@ -1668,7 +1843,7 @@ export function runJrCli(argv, options = {}) {
         ? ` | gh 账号：\`${effectiveCloseGhUser}\`${prHost !== 'github.com' ? ` (${prHost})` : ''}`
         : '';
       const headerLines = [
-        `当前评审：\`${reviewId}\`（pr） | 笔记：\`${notePath}\` | 已审基准 SHA：\`${startHeadSha}\` | 远端状态：${prState}${closeGhSuffix} | 日期：${today}`
+        `当前评审：\`${reviewId}\`（pr） | 笔记：\`${notePath}\` | 评论草稿：\`${commentPath}\` | 已审基准 SHA：\`${startHeadSha}\` | 远端状态：${prState}${closeGhSuffix} | 日期：${today}`
       ];
       if (alerts.length > 0) {
         headerLines.push('', ...alerts);
@@ -1702,10 +1877,262 @@ export function runJrCli(argv, options = {}) {
     };
   }
 
+  // `jr comment <id> [--gh-user <账号>]` and `jr approve <id> [--gh-user <账号>]`
+  if (subcmd === 'comment' || subcmd === 'approve') {
+    const parsedArgs = parseSubcommandFlags(rest, new Set(['gh-user']));
+    if (parsedArgs.error) {
+      return { exitCode: 1, stdout: '', stderr: `${parsedArgs.error}\n` };
+    }
+    if (parsedArgs.positionals.length !== 1) {
+      return {
+        exitCode: 1,
+        stdout: '',
+        stderr: formatPositionalError(
+          parsedArgs.positionals,
+          `用法：jr ${subcmd} <评审标识> [--gh-user <账号>]`,
+          formatExistingReviewsHint(reviewsRoot)
+        )
+      };
+    }
+
+    const reviewId = parsedArgs.positionals[0].trim().toLowerCase();
+    if (!isValidDirName(reviewId)) {
+      return { exitCode: 1, stdout: '', stderr: `无效评审标识 "${parsedArgs.positionals[0]}"。\n` };
+    }
+
+    const reviewDir = path.join(reviewsRoot, reviewId);
+    const notePath = path.join(reviewDir, 'NOTE.md');
+    const sessionsPath = path.join(reviewDir, 'sessions.jsonl');
+    const commentPath = path.join(reviewDir, 'COMMENT.md');
+
+    if (!fs.existsSync(notePath)) {
+      return {
+        exitCode: 1,
+        stdout: '',
+        stderr: `错误：未找到评审记录 "${reviewId}"（${notePath}）。${formatExistingReviewsHint(reviewsRoot)}\n`
+      };
+    }
+
+    const prevRows = readSessionsJsonl(sessionsPath);
+    const firstTyped = prevRows.find((r) => r.target_type);
+    const targetType = firstTyped?.target_type ?? 'local';
+    if (targetType !== 'pr') {
+      return {
+        exitCode: 1,
+        stdout: '',
+        stderr: `错误：评审 "${reviewId}" 类型为 ${targetType}，仅远端 PR 审查支持 \`jr ${subcmd}\`。\n`
+      };
+    }
+
+    const { lastCloseIdx, prevCloseRow, postCloseRows, currentRoundRows } = splitRounds(prevRows);
+    if (lastCloseIdx < 0 || !prevCloseRow) {
+      return {
+        exitCode: 1,
+        stdout: '',
+        stderr: `错误：评审 "${reviewId}" 尚未执行 \`jr close ${reviewId}\` 收尾，不能执行 \`jr ${subcmd}\`。\n`
+      };
+    }
+    if (currentRoundRows.length > 0) {
+      return {
+        exitCode: 1,
+        stdout: '',
+        stderr: `错误：评审 "${reviewId}" 存在未结清的新一轮审查，请先完成并运行 \`jr close ${reviewId}\` 后再执行 \`jr ${subcmd}\`。\n`
+      };
+    }
+
+    const reviewedSha = prevCloseRow.reviewed_sha;
+    const prRepo = prevCloseRow.repo;
+    const prNumber = prevCloseRow.pr_number;
+    const prHost = prevCloseRow.pr_host || 'github.com';
+    const prUrl = prevCloseRow.pr_url || `https://${prHost}/${prRepo}/pull/${prNumber}`;
+    if (!reviewedSha || !prRepo || !prNumber) {
+      return {
+        exitCode: 1,
+        stdout: '',
+        stderr: `错误：评审 "${reviewId}" 收尾记录缺少 PR 标识或 reviewed_sha，无法执行安全门禁校验。\n`
+      };
+    }
+
+    let bodySha256 = null;
+    if (subcmd === 'comment') {
+      if (!fs.existsSync(commentPath)) {
+        return {
+          exitCode: 1,
+          stdout: '',
+          stderr: `错误：未找到评论草稿 \`${commentPath}\`。如本轮确需对外评论，请先将轨 B 干净正文写入该文件后再运行 \`jr comment ${reviewId}\`。\n`
+        };
+      }
+      const rawBody = fs.readFileSync(commentPath, 'utf8');
+      const trimmedBody = rawBody.trim();
+      if (!trimmedBody || /^无须对外评论[。.]?$/.test(trimmedBody)) {
+        return {
+          exitCode: 1,
+          stdout: '',
+          stderr: `错误：\`${commentPath}\` 为空或标明“无须对外评论”，已阻止发布。\n`
+        };
+      }
+      const leakHit = detectCommentLeak(trimmedBody);
+      if (leakHit) {
+        return {
+          exitCode: 1,
+          stdout: '',
+          stderr: `错误：检测到 \`${commentPath}\` 包含疑似本机绝对路径或私有目录片段（\`${leakHit}\`），已阻止发布。请脱敏清理后重试。\n`
+        };
+      }
+      bodySha256 = crypto.createHash('sha256').update(trimmedBody, 'utf8').digest('hex');
+      const dupComment = postCloseRows.find(
+        (r) => r.stage === 'comment' && r.published_sha === reviewedSha && r.body_sha256 === bodySha256
+      );
+      if (dupComment) {
+        const urlHint = dupComment.comment_url ? `（${dupComment.comment_url}）` : '';
+        return {
+          exitCode: 1,
+          stdout: '',
+          stderr: `错误：当前基准 \`${reviewedSha.slice(0, 8)}\` 已于 ${dupComment.ts} 发布过相同内容的评论${urlHint}，已阻止重复发布。\n`
+        };
+      }
+    } else {
+      const dupApprove = postCloseRows.find(
+        (r) => r.stage === 'approve' && r.approved_sha === reviewedSha
+      );
+      if (dupApprove) {
+        return {
+          exitCode: 1,
+          stdout: '',
+          stderr: `错误：当前基准 \`${reviewedSha.slice(0, 8)}\` 已于 ${dupApprove.ts} 执行过 approve，已阻止重复批准。\n`
+        };
+      }
+    }
+
+    const savedGhUser =
+      [...postCloseRows].reverse().find((r) => typeof r.gh_user === 'string' && r.gh_user)
+        ?.gh_user ??
+      prevCloseRow.gh_user ??
+      null;
+    const [owner, repoName] = prRepo.split('/');
+    const ghRes = resolvePrViaGh({
+      parsed: {
+        isUrl: false,
+        host: prHost,
+        repo: prRepo,
+        owner,
+        repoName,
+        number: Number(prNumber)
+      },
+      explicitGhUser: parsedArgs.flags['gh-user'] ?? null,
+      savedGhUser,
+      allowFallback: false,
+      cwd,
+      env,
+      execGh
+    });
+    if (ghRes.error) {
+      return { exitCode: ghRes.exitCode ?? 2, stdout: '', stderr: `${ghRes.error}\n` };
+    }
+
+    if (ghRes.data.state !== 'OPEN') {
+      return {
+        exitCode: 1,
+        stdout: '',
+        stderr: `错误：远端 PR 状态已变为 \`${ghRes.data.state}\`（非 OPEN），已阻止执行 \`jr ${subcmd}\`。\n`
+      };
+    }
+    if (ghRes.data.headRefOid !== reviewedSha) {
+      return {
+        exitCode: 1,
+        stdout: '',
+        stderr: `错误：远端 PR 最新 head_sha（\`${ghRes.data.headRefOid.slice(0, 8)}\`）与本轮已审基准 reviewed_sha（\`${reviewedSha.slice(0, 8)}\`）不一致，已阻止执行 \`jr ${subcmd}\`。请先运行 \`jr pr ${prUrl}\` 增量复核新提交后再操作。\n`
+      };
+    }
+
+    const repoSpec = prHost !== 'github.com' ? `${prHost}/${prRepo}` : prRepo;
+    const writeEnv = buildGhTokenEnv(env, prHost, ghRes.matchedToken);
+    const effectiveWriteGhUser = ghRes.matchedGhUser ?? null;
+    const userLine = effectiveWriteGhUser
+      ? `\n- 使用账号：\`${effectiveWriteGhUser}\`${prHost !== 'github.com' ? ` (${prHost})` : ''}`
+      : '';
+
+    if (subcmd === 'comment') {
+      const postRes = execGh(
+        ['pr', 'comment', String(prNumber), '-R', repoSpec, '--body-file', commentPath],
+        { cwd, env: writeEnv, timeoutMs: 15000 }
+      );
+      if (postRes.error || postRes.status !== 0) {
+        return {
+          exitCode: 2,
+          stdout: '',
+          stderr: `错误：调用 \`gh pr comment\` 发布评论失败（${summarizeStderr(postRes)}）。未记录发布状态，请告知用户。\n`
+        };
+      }
+      const commentUrl =
+        postRes.stdout
+          .trim()
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .find((l) => /^https?:\/\//i.test(l)) ||
+        postRes.stdout.trim() ||
+        null;
+
+      appendSessionJsonl(sessionsPath, {
+        ts: nowIso,
+        cmd: 'comment',
+        target_type: 'pr',
+        stage: 'comment',
+        pr_host: prHost,
+        repo: prRepo,
+        pr_number: prNumber,
+        pr_url: prUrl,
+        published_sha: reviewedSha,
+        comment_url: commentUrl,
+        body_sha256: bodySha256,
+        gh_user: effectiveWriteGhUser
+      });
+
+      const urlLine = commentUrl ? `\n- 评论链接：${commentUrl}` : '';
+      return {
+        exitCode: 0,
+        stdout: `已发布评论到 ${prRepo}#${prNumber}（已审基准 SHA：\`${reviewedSha.slice(0, 8)}\`）${urlLine}\n- 来源草稿：\`${commentPath}\`${userLine}\n`,
+        stderr: ''
+      };
+    }
+
+    const approveRes = execGh(['pr', 'review', String(prNumber), '-R', repoSpec, '--approve'], {
+      cwd,
+      env: writeEnv,
+      timeoutMs: 15000
+    });
+    if (approveRes.error || approveRes.status !== 0) {
+      return {
+        exitCode: 2,
+        stdout: '',
+        stderr: `错误：调用 \`gh pr review --approve\` 失败（${summarizeStderr(approveRes)}）。未记录批准状态，请告知用户。\n`
+      };
+    }
+
+    appendSessionJsonl(sessionsPath, {
+      ts: nowIso,
+      cmd: 'approve',
+      target_type: 'pr',
+      stage: 'approve',
+      pr_host: prHost,
+      repo: prRepo,
+      pr_number: prNumber,
+      pr_url: prUrl,
+      approved_sha: reviewedSha,
+      gh_user: effectiveWriteGhUser
+    });
+
+    return {
+      exitCode: 0,
+      stdout: `已 approve ${prRepo}#${prNumber}（已审基准 SHA：\`${reviewedSha.slice(0, 8)}\`）\n- PR 链接：${prUrl}${userLine}\n`,
+      stderr: ''
+    };
+  }
+
   return {
     exitCode: 1,
     stdout: '',
-    stderr: `未知命令 "${subcmd}"。可用：jr / jr list / jr pr <PR> / jr local <目录名> / jr design <目录名> / jr dig <评审标识> / jr close <评审标识>\n`
+    stderr: `未知命令 "${subcmd}"。可用：jr / jr list / jr pr <PR> / jr local <目录名> / jr design <目录名> / jr dig <评审标识> / jr close <评审标识> / jr comment <评审标识> / jr approve <评审标识>\n`
   };
 }
 

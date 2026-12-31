@@ -175,8 +175,23 @@ test('gh fast path avoids auth status / api user on default success, and polls m
   assert.equal(rFast.exitCode, 0);
   assert.deepEqual(calls, [
     '--version',
-    `pr view 10 --json number,title,state,isDraft,url,baseRefName,baseRefOid,headRefName,headRefOid,updatedAt`
+    `pr view 10 --json number,title,state,isDraft,url,baseRefName,baseRefOid,headRefName,headRefOid,updatedAt,additions,deletions,changedFiles`
   ]);
+  // Missing size stats in mock JSON must omit size line cleanly (no undefined)
+  assert.doesNotMatch(rFast.stdout, /- 改动规模：/);
+
+  // Present size stats render `- 改动规模：N 文件（+X / -Y）`
+  const sizedExecGh = (args) => {
+    if (args[0] === '--version') return { status: 0, stdout: 'gh version 2.94.0\n', stderr: '' };
+    return {
+      status: 0,
+      stdout: makeFakePrJson({ number: 11, changedFiles: 4, additions: 35, deletions: 13 }),
+      stderr: ''
+    };
+  };
+  const rSized = runJrCli(['pr', '11'], { cwd, env: {}, execGh: sizedExecGh });
+  assert.equal(rSized.exitCode, 0);
+  assert.match(rSized.stdout, /- 改动规模：4 文件（\+35 \/ -13）/);
 
   // Case B: Bare `jr pr 159` fails default with 404, polls `auth status --json hosts` (filtering dirty GH_TOKEN empty login), hits 2nd keyring account `mapleyangwork`, and cleans GITHUB_TOKEN
   const multiCalls = [];
@@ -840,12 +855,14 @@ test('read-only guidance adapts across PR fresh/delta/locked states, GHES enterp
     'gh account hint must appear before read-only gh command'
   );
 
-  // 2. `jr dig` surfaces non-default gh account + non-github.com host
+  // 2. `jr dig` surfaces non-default gh account + non-github.com host + token hint on initial dig
   const d1 = runJrCli(['dig', ghesId], { cwd, env: {}, execGh: ghesExec });
   assert.equal(d1.exitCode, 0);
   assert.match(d1.stdout, /gh 账号：`corpuser` \(git\.corp\.example\)/);
+  assert.match(d1.stdout, /GH_ENTERPRISE_TOKEN/);
+  assert.match(d1.stdout, /Remove-Item Env:GH_ENTERPRISE_TOKEN/);
 
-  // 3. Remote advances base & head mid-dig -> State B locked SHA prints locked base & compare command, and subsequent `jr dig` surfaces locked SHA warning!
+  // 3. Remote advances base & head mid-dig -> State B locked SHA prints locked base & compare command, and subsequent `jr dig` surfaces locked SHA warning + compare command (while omitting token hint on brief round)
   baseSha = '2222222222222222222222222222222222222222';
   headSha = 'bbbbbbb222222222222222222222222222222222';
   const pLocked = runJrCli(['pr', ghesUrl], { cwd, env: {}, execGh: ghesExec });
@@ -859,6 +876,11 @@ test('read-only guidance adapts across PR fresh/delta/locked states, GHES enterp
   const d2Locked = runJrCli(['dig', ghesId], { cwd, env: {}, execGh: ghesExec });
   assert.equal(d2Locked.exitCode, 0);
   assert.match(d2Locked.stdout, /锁定基准：`aaaaaaa1`（勿用 `gh pr diff`）/);
+  assert.match(
+    d2Locked.stdout,
+    /锁定基准取证：改用 `gh api --hostname git\.corp\.example -H "Accept: application\/vnd\.github\.v3\.diff" repos\/TeamA\/app\/compare\/1111111111111111111111111111111111111111\.\.\.aaaaaaa111111111111111111111111111111111`/
+  );
+  assert.doesNotMatch(d2Locked.stdout, /Remove-Item Env:GH_ENTERPRISE_TOKEN/);
 
   // 4. Close Round 1 -> header surfaces gh account; start Round 2 Delta -> compare hint + fallback; State B dig>0 resume preserves Delta compare & 上次已审 SHA!
   const c1 = runJrCli(['close', ghesId], { cwd, env: {}, execGh: ghesExec });
@@ -1006,4 +1028,349 @@ test('read-only guidance adapts across PR fresh/delta/locked states, GHES enterp
   const digR2 = runJrCli(['dig', 'org-cross-pr-14'], { cwd, env: {}, execGh: crossRoundExec });
   assert.equal(digR2.exitCode, 0);
   assert.doesNotMatch(digR2.stdout, /gh 账号：`olduser`/);
+});
+
+test('jr close blocks before writing close when unchecked - [ ] slices exist, ignores code blocks, and clarifies replay/design hints', () => {
+  const cwd = makeTempDir();
+  const neverGh = () => {
+    throw new Error('gh must never be called');
+  };
+
+  // 1. `jr design` next-step hint explicitly mentions batch re-entry calibration
+  const des = runJrCli(['design', 'big-spec'], { cwd, env: {}, execGh: neverGh });
+  assert.equal(des.exitCode, 0);
+  assert.match(des.stdout, /下一步命令：`jr close big-spec`（大型方案分批查证中途需校准时可重跑 `jr design big-spec`）/);
+
+  // 2. `jr local` with unchecked `- [ ]` in `## 切片清单` blocks `jr close` WITHOUT writing `stage: close`
+  assert.equal(runJrCli(['local', 'slice-gate'], { cwd, env: {}, execGh: neverGh }).exitCode, 0);
+  assert.equal(runJrCli(['dig', 'slice-gate'], { cwd, env: {}, execGh: neverGh }).exitCode, 0);
+
+  const notePath = path.join(cwd, '.ja', 'reviews', 'slice-gate', 'NOTE.md');
+  const sessionsPath = path.join(cwd, '.ja', 'reviews', 'slice-gate', 'sessions.jsonl');
+  fs.writeFileSync(
+    notePath,
+    [
+      '# slice-gate',
+      '',
+      '## 整体方案审视',
+      '```inline``` 行首内联三反引号不应吞掉后续切片检查',
+      '- [ ] 这里的待办不在切片清单里，不应误报',
+      '',
+      '## 切片清单',
+      '- [x] S1 入口校验 [Cleared]',
+      '- [ ] S2 权限边界',
+      '- [ ] S3 失败回滚',
+      '```markdown',
+      '- [ ] 代码块里的示例不应误报',
+      '```',
+      ''
+    ].join('\n'),
+    'utf8'
+  );
+
+  const blockedClose = runJrCli(['close', 'slice-gate'], { cwd, env: {}, execGh: neverGh });
+  assert.equal(blockedClose.exitCode, 1);
+  assert.match(blockedClose.stderr, /仍有 2 个未完成切片/);
+  assert.match(blockedClose.stderr, /S2 权限边界/);
+  assert.match(blockedClose.stderr, /jr dig slice-gate/);
+
+  // Verify `stage: close` was NOT written so `jr dig` still works cleanly!
+  const rowsAfterBlock = fs.readFileSync(sessionsPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(rowsAfterBlock.some((r) => r.stage === 'close'), false);
+  assert.equal(runJrCli(['dig', 'slice-gate'], { cwd, env: {}, execGh: neverGh }).exitCode, 0);
+
+  // Mark slices `- [x]` while keeping `- [ ]` inside fenced block and outside `## 切片清单` -> close succeeds!
+  fs.writeFileSync(
+    notePath,
+    fs
+      .readFileSync(notePath, 'utf8')
+      .replace('- [ ] S2 权限边界', '- [x] S2 权限边界 [Cleared]')
+      .replace('- [ ] S3 失败回滚', '- [x] S3 失败回滚 [Cleared]'),
+    'utf8'
+  );
+  const okClose = runJrCli(['close', 'slice-gate'], { cwd, env: {}, execGh: neverGh });
+  assert.equal(okClose.exitCode, 0, okClose.stderr);
+
+  // Idempotent replay mentions exact restart command `jr local slice-gate`
+  const replay = runJrCli(['close', 'slice-gate'], { cwd, env: {}, execGh: neverGh });
+  assert.equal(replay.exitCode, 0);
+  assert.match(replay.stdout, /请先运行 jr local slice-gate 开启新轮/);
+});
+
+test('jr comment and jr approve enforce close gate, leak/dedup checks, remote SHA/OPEN hard gate, GHES token reuse, and post-close state continuity', () => {
+  const cwd = makeTempDir();
+  const neverGh = () => {
+    throw new Error('gh must not be called');
+  };
+
+  // Non-PR target rejected deterministically
+  assert.equal(runJrCli(['local', 'loc-only'], { cwd, env: {}, execGh: neverGh }).exitCode, 0);
+  assert.equal(runJrCli(['dig', 'loc-only'], { cwd, env: {}, execGh: neverGh }).exitCode, 0);
+  assert.equal(runJrCli(['close', 'loc-only'], { cwd, env: {}, execGh: neverGh }).exitCode, 0);
+  const badLocalComment = runJrCli(['comment', 'loc-only'], { cwd, env: {}, execGh: neverGh });
+  assert.equal(badLocalComment.exitCode, 1);
+  assert.match(badLocalComment.stderr, /仅远端 PR 审查支持/);
+
+  const ghesUrl = 'https://git.corp.example/TeamA/svc/pull/21';
+  const reviewId = 'git.corp.example-teama-svc-pr-21';
+  const reviewDir = path.join(cwd, '.ja', 'reviews', reviewId);
+  const commentPath = path.join(reviewDir, 'COMMENT.md');
+  const sessionsPath = path.join(reviewDir, 'sessions.jsonl');
+
+  let remoteSha = 'aaaaaaa111111111111111111111111111111111';
+  let remoteState = 'OPEN';
+  let failWriteCall = false;
+  const writeCalls = [];
+
+  const execGh = (args, { env: childEnv }) => {
+    if (args[0] === '--version') return { status: 0, stdout: 'gh 2.94.0', stderr: '' };
+    if (args[0] === 'auth' && args[1] === 'status') {
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          hosts: { 'git.corp.example': [{ state: 'success', active: true, login: 'corpbot' }] }
+        }),
+        stderr: ''
+      };
+    }
+    if (args[0] === 'auth' && args[1] === 'token') {
+      return { status: 0, stdout: 'secret_ent_tok\n', stderr: '' };
+    }
+    if (args[0] === 'pr' && args[1] === 'view') {
+      if (childEnv.GH_ENTERPRISE_TOKEN === 'secret_ent_tok' && childEnv.GITHUB_ENTERPRISE_TOKEN === undefined) {
+        return {
+          status: 0,
+          stdout: makeFakePrJson({
+            url: ghesUrl,
+            number: 21,
+            state: remoteState,
+            headRefOid: remoteSha
+          }),
+          stderr: ''
+        };
+      }
+      return { status: 1, stdout: '', stderr: '404' };
+    }
+    if (args[0] === 'pr' && (args[1] === 'comment' || args[1] === 'review')) {
+      writeCalls.push({
+        args,
+        entTok: childEnv.GH_ENTERPRISE_TOKEN,
+        githubEntTok: childEnv.GITHUB_ENTERPRISE_TOKEN
+      });
+      if (failWriteCall) {
+        return { status: 1, stdout: '', stderr: 'Can not approve your own pull request' };
+      }
+      if (args[1] === 'comment') {
+        return {
+          status: 0,
+          stdout: 'https://git.corp.example/TeamA/svc/pull/21#issuecomment-777\n',
+          stderr: ''
+        };
+      }
+      return { status: 0, stdout: '', stderr: '' };
+    }
+    return { status: 1, stdout: '', stderr: 'unexpected' };
+  };
+
+  // Start PR and dig, but before close -> comment/approve blocked
+  assert.equal(runJrCli(['pr', ghesUrl], { cwd, env: { GITHUB_ENTERPRISE_TOKEN: 'dirty' }, execGh }).exitCode, 0);
+  assert.equal(runJrCli(['dig', reviewId], { cwd, env: {}, execGh }).exitCode, 0);
+  const preCloseApprove = runJrCli(['approve', reviewId], { cwd, env: {}, execGh });
+  assert.equal(preCloseApprove.exitCode, 1);
+  assert.match(preCloseApprove.stderr, /尚未执行 `jr close/);
+
+  // Close PR -> header discloses COMMENT.md path and jr-close-pr.md discloses jr comment / jr approve
+  const closeRes = runJrCli(['close', reviewId], { cwd, env: {}, execGh });
+  assert.equal(closeRes.exitCode, 0);
+  assert.match(closeRes.stdout, /评论草稿：.*COMMENT\.md/);
+  assert.match(closeRes.stdout, /jr comment <评审标识>/);
+  assert.match(closeRes.stdout, /jr approve <评审标识>/);
+
+  // Local fail-fast checks on COMMENT.md (zero gh calls)
+  assert.equal(runJrCli(['comment', reviewId], { cwd, env: {}, execGh: neverGh }).exitCode, 1);
+  fs.writeFileSync(commentPath, '   \n', 'utf8');
+  assert.equal(runJrCli(['comment', reviewId], { cwd, env: {}, execGh: neverGh }).exitCode, 1);
+  fs.writeFileSync(commentPath, '无须对外评论。\n', 'utf8');
+  assert.equal(runJrCli(['comment', reviewId], { cwd, env: {}, execGh: neverGh }).exitCode, 1);
+
+  fs.writeFileSync(commentPath, '见 C:\\Users\\Maple\\secret.txt 问题。\n', 'utf8');
+  const leakWin = runJrCli(['comment', reviewId], { cwd, env: {}, execGh: neverGh });
+  assert.equal(leakWin.exitCode, 1);
+  assert.match(leakWin.stderr, /疑似本机绝对路径或私有目录片段/);
+
+  // Chinese punctuation prefix without spaces still catches `.ja/reviews/` and `/Users/` leaks
+  fs.writeFileSync(commentPath, '详见：.ja/reviews/org-repo-pr-1/NOTE.md\n', 'utf8');
+  const leakJa = runJrCli(['comment', reviewId], { cwd, env: {}, execGh: neverGh });
+  assert.equal(leakJa.exitCode, 1);
+  assert.match(leakJa.stderr, /\.ja\/reviews\//);
+
+  fs.writeFileSync(commentPath, '详见：/Users/alice/work/secret.md\n', 'utf8');
+  const leakMac = runJrCli(['comment', reviewId], { cwd, env: {}, execGh: neverGh });
+  assert.equal(leakMac.exitCode, 1);
+  assert.match(leakMac.stderr, /\/Users\/alice\/work\/secret\.md/);
+
+  // Legitimate code review references (Docker mounts, route strings, public `.cache/`) must NOT be false-blocked
+  fs.writeFileSync(
+    commentPath,
+    '在 `docker-compose.yml` 中 `app:/workspace/src`、`GET:/users/profile`、`node_modules/.cache/vite` 与 `/home/dashboard/settings` 均缺少校验。\n',
+    'utf8'
+  );
+  remoteSha = 'bbbbbbb222222222222222222222222222222222';
+  const movedComment = runJrCli(['comment', reviewId], { cwd, env: {}, execGh });
+  assert.equal(movedComment.exitCode, 1);
+  assert.match(movedComment.stderr, /不一致，已阻止执行 `jr comment`/);
+  const movedApprove = runJrCli(['approve', reviewId], { cwd, env: {}, execGh });
+  assert.equal(movedApprove.exitCode, 1);
+  assert.match(movedApprove.stderr, /不一致，已阻止执行 `jr approve`/);
+  assert.equal(writeCalls.length, 0);
+
+  // Write normal clean comment for subsequent publish tests
+  fs.writeFileSync(commentPath, '`src/api.ts:42`\n\n长度单位不一致，建议改为按码点计数。\n', 'utf8');
+
+  // Non-OPEN state hard-blocks even when SHA matches
+  remoteSha = 'aaaaaaa111111111111111111111111111111111';
+  remoteState = 'MERGED';
+  const mergedApprove = runJrCli(['approve', reviewId], { cwd, env: {}, execGh });
+  assert.equal(mergedApprove.exitCode, 1);
+  assert.match(mergedApprove.stderr, /非 OPEN/);
+  assert.equal(writeCalls.length, 0);
+
+  // Restore OPEN + matching SHA -> `jr comment` publishes via `--body-file` with GHES token!
+  remoteState = 'OPEN';
+  const okComment = runJrCli(['comment', reviewId], {
+    cwd,
+    env: { GITHUB_ENTERPRISE_TOKEN: 'dirty' },
+    execGh
+  });
+  assert.equal(okComment.exitCode, 0, okComment.stderr);
+  assert.match(okComment.stdout, /已发布评论到 TeamA\/svc#21/);
+  assert.match(okComment.stdout, /issuecomment-777/);
+  assert.equal(writeCalls.length, 1);
+  assert.deepEqual(writeCalls[0].args, [
+    'pr',
+    'comment',
+    '21',
+    '-R',
+    'git.corp.example/TeamA/svc',
+    '--body-file',
+    commentPath
+  ]);
+  assert.equal(writeCalls[0].entTok, 'secret_ent_tok');
+  assert.equal(writeCalls[0].githubEntTok, undefined);
+
+  // Verify token NEVER leaked into sessions.jsonl
+  const rawSessions = fs.readFileSync(sessionsPath, 'utf8');
+  assert.doesNotMatch(rawSessions, /secret_ent_tok/);
+
+  // Duplicate identical comment on same SHA blocked without calling gh
+  const dupComment = runJrCli(['comment', reviewId], { cwd, env: {}, execGh: neverGh });
+  assert.equal(dupComment.exitCode, 1);
+  assert.match(dupComment.stderr, /已阻止重复发布/);
+  assert.match(dupComment.stderr, /issuecomment-777/);
+
+  // Write failure on `jr approve` returns exitCode=2 and does NOT log `stage: approve`
+  failWriteCall = true;
+  const failApprove = runJrCli(['approve', reviewId], { cwd, env: {}, execGh });
+  assert.equal(failApprove.exitCode, 2);
+  assert.match(failApprove.stderr, /Can not approve your own pull request/);
+
+  // Retry approve when remote succeeds -> exitCode=0, then duplicate approve blocked
+  failWriteCall = false;
+  const okApprove = runJrCli(['approve', reviewId], { cwd, env: {}, execGh });
+  assert.equal(okApprove.exitCode, 0, okApprove.stderr);
+  assert.match(okApprove.stdout, /已 approve TeamA\/svc#21/);
+
+  const dupApprove = runJrCli(['approve', reviewId], { cwd, env: {}, execGh: neverGh });
+  assert.equal(dupApprove.exitCode, 1);
+  assert.match(dupApprove.stderr, /已阻止重复批准/);
+
+  // Post-publish continuity:
+  // 1) `jr close` STILL replays idempotently with zero gh calls!
+  const closeReplay = runJrCli(['close', reviewId], { cwd, env: {}, execGh: neverGh });
+  assert.equal(closeReplay.exitCode, 0);
+  assert.match(closeReplay.stdout, /【幂等重放/);
+  assert.match(closeReplay.stdout, /评论草稿：.*COMMENT\.md/);
+
+  // 2) `jr list` displays `已收尾 (approve)` rather than `进行中`
+  const listRes = runJrCli(['list'], { cwd, env: {}, execGh: neverGh });
+  assert.match(listRes.stdout, /已收尾 \(approve\)/);
+
+  // 3) `jr pr` with unchanged SHA still short-circuits AND preserves COMMENT.md
+  const noChangePr = runJrCli(['pr', ghesUrl], { cwd, env: {}, execGh });
+  assert.equal(noChangePr.exitCode, 0);
+  assert.match(noChangePr.stdout, /【无新提交】/);
+  assert.equal(fs.existsSync(commentPath), true);
+
+  // 4) Remote pushes new SHA -> `jr pr` enters State C delta AND removes stale COMMENT.md; mid-round approve rejected!
+  remoteSha = 'ccccccc333333333333333333333333333333333';
+  const deltaPr = runJrCli(['pr', ghesUrl], { cwd, env: {}, execGh });
+  assert.equal(deltaPr.exitCode, 0);
+  assert.match(deltaPr.stdout, /# 增量复核：整体方案演进与增量切片建图/);
+  assert.equal(fs.existsSync(commentPath), false);
+
+  const midRoundApprove = runJrCli(['approve', reviewId], { cwd, env: {}, execGh: neverGh });
+  assert.equal(midRoundApprove.exitCode, 1);
+  assert.match(midRoundApprove.stderr, /未结清的新一轮审查/);
+
+  // 5) Write operations MUST NOT silently fall back to another GitHub account when bound account fails;
+  //    lowercase mixed-case token env vars on Windows are also cleaned properly
+  let authStatusHitOnWrite = false;
+  let workAccountExpired = false;
+  const noSwitchWriteExec = (args, { env: childEnv }) => {
+    if (args[0] === '--version') return { status: 0, stdout: 'gh 2.94.0', stderr: '' };
+    if (args[0] === 'auth' && args[1] === 'status') {
+      if (workAccountExpired) authStatusHitOnWrite = true;
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          hosts: {
+            'github.com': [
+              { state: 'success', active: true, login: 'work-user' },
+              { state: 'success', active: false, login: 'personal-user' }
+            ]
+          }
+        }),
+        stderr: ''
+      };
+    }
+    if (args[0] === 'auth' && args[1] === 'token') {
+      const u = args[args.indexOf('--user') + 1];
+      if (u === 'work-user' && workAccountExpired) {
+        return { status: 1, stdout: '', stderr: 'token expired' };
+      }
+      return { status: 0, stdout: `tok_${u}\n`, stderr: '' };
+    }
+    if (args[0] === 'pr' && args[1] === 'view') {
+      if (childEnv.GH_TOKEN === 'tok_work-user' || childEnv.GH_TOKEN === 'tok_personal-user') {
+        assert.equal(childEnv.github_token, undefined);
+        return {
+          status: 0,
+          stdout: makeFakePrJson({ url: 'https://github.com/org/pub/pull/30', number: 30 }),
+          stderr: ''
+        };
+      }
+      return { status: 1, stdout: '', stderr: '404' };
+    }
+    return { status: 1, stdout: '', stderr: 'should never reach write with wrong account' };
+  };
+  assert.equal(
+    runJrCli(['pr', 'https://github.com/org/pub/pull/30'], {
+      cwd,
+      env: { github_token: 'lowercase_stale' },
+      execGh: noSwitchWriteExec
+    }).exitCode,
+    0
+  );
+  assert.equal(runJrCli(['dig', 'org-pub-pr-30'], { cwd, env: {}, execGh: noSwitchWriteExec }).exitCode, 0);
+  assert.equal(runJrCli(['close', 'org-pub-pr-30'], { cwd, env: {}, execGh: noSwitchWriteExec }).exitCode, 0);
+
+  workAccountExpired = true;
+  const blockedSwitch = runJrCli(['approve', 'org-pub-pr-30'], {
+    cwd,
+    env: { github_token: 'lowercase_stale' },
+    execGh: noSwitchWriteExec
+  });
+  assert.equal(blockedSwitch.exitCode, 2);
+  assert.equal(authStatusHitOnWrite, false);
+  assert.match(blockedSwitch.stderr, /已禁止自动切换账号/);
 });
