@@ -99,7 +99,7 @@ LOCAL_SHELL_MCP_FOR_WEB_PATH=/local-shell-mcp-for-web
 
 ### 6. 启动并确认公网入口
 
-首次启动用 `pnpm start:pm2`；已经运行过且修改了 `.env.local` 时用 `pnpm restart:pm2`。命令会同时启动服务的 Tailscale Funnel 子进程。
+首次启动用 `pnpm start:pm2`；已经运行过且修改了 `.env.local` 时用 `pnpm restart:pm2`。命令会同时启动服务的 Tailscale Funnel 子进程；Funnel 子进程异常退出时，服务会按退避自动重启它。
 
 ```powershell
 pnpm start:pm2
@@ -124,11 +124,11 @@ Invoke-WebRequest "$publicBase/healthz"
 pm2 logs local-shell-mcp --nostream --lines 80
 ```
 
-如果日志显示 Funnel 未启动或退出，按以下顺序交给使用者处理：
+如果日志显示 Funnel 未启动或退出，服务会按退避自动重试；如果公网健康地址仍不通，按以下顺序交给使用者处理：
 
 1. 确认 Tailscale 已在线，并已为当前 tailnet 启用 MagicDNS 和 HTTPS 证书。
 2. 在 Tailscale 管理后台为这台设备启用 Funnel；第一次使用 Funnel 时可能需要打开命令给出的授权链接。详见 [Tailscale Funnel 文档](https://tailscale.com/docs/features/tailscale-funnel)。
-3. 使用者处理完后，重新执行 `pnpm restart:pm2`，再检查公网健康地址。不要同时再手动启动一个 Funnel 进程。
+3. 使用者处理完后，等待服务的自动重试，再检查公网健康地址；如果仍未恢复，执行 `pnpm restart:pm2` 后再检查。不要同时再手动启动一个 Funnel 进程。
 
 ### 7. 创建手动 OAuth 客户端
 
@@ -203,7 +203,7 @@ AI 到这里停下，等使用者确认连接结果。文件入口会授予本�
 
 - **Gemini 提示“未能自动向此服务器注册，请输入你的 OAuth 客户端 ID 和客户端密钥”**：这是预期情况。按上面的手动客户端填写，不要继续尝试自动注册。
 - **提示 `redirect_uri is not registered for this client`**：确认该客户端是在对应入口的注册地址创建的，并且 `redirect_uris` 同时包含 `/r/` 和 `/a/` 两个种子回调。修正后重新注册该入口的客户端。
-- **公网健康地址超时或“请验证网址”**：优先检查 Tailscale/Funnel，而不是 OAuth。确认 Tailscale 在线、MagicDNS 和 HTTPS 已启用、设备允许 Funnel；使用者完成首次 Funnel 授权后执行 `pnpm restart:pm2` 重试。
+- **公网健康地址超时或“请验证网址”**：优先检查 Tailscale/Funnel，而不是 OAuth。确认 Tailscale 在线、MagicDNS 和 HTTPS 已启用、设备允许 Funnel；使用者完成首次 Funnel 授权后等待服务的自动重试，如果仍未恢复，再执行 `pnpm restart:pm2` 并重试。
 - **`read_image` 报缺少 sharp**：在 `code/local-shell-mcp` 目录执行 `pnpm install`，确认 `node_modules` 保留，然后重试。
 - **批准页提示请求已过期或不存在**：在 Gemini 里重新开始这次连接；旧的待批准请求已经失效。
 - **找不到 `package.json`**：`pnpm` 命令要在 `code/local-shell-mcp` 目录执行。

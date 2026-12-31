@@ -16142,6 +16142,7 @@ ${message ? `<p class="error">${htmlEscape(message)}</p>` : ""}
     const client = this.clients.get(creds.clientId);
     if (!client || !this.verifyClientCredential(client, creds.clientSecret)) {
       const err = new OAuthHttpError(401, "invalid_client", "Client authentication failed");
+      this.logger.warn?.(`[oauth] token client authentication failed client=${creds.clientId || "-"}`);
       const headers = { "WWW-Authenticate": 'Basic realm="local-shell-mcp"' };
       sendJson(res, 401, { error: err.code, error_description: err.description }, headers);
       return;
@@ -16362,7 +16363,7 @@ ${message ? `<p class="error">${htmlEscape(message)}</p>` : ""}
         return true;
       }
       if (error2 instanceof OAuthHttpError) {
-        this.logger.debug?.(`[oauth] ${req.method} ${pathname} -> ${error2.status} ${error2.code}: ${error2.description}`);
+        this.logger.warn?.(`[oauth] ${req.method} ${pathname} -> ${error2.status} ${error2.code}: ${error2.description}`);
         if (pathname === this.authorizePath || pathname === this.approvePath) {
           sendHtmlError(res, error2.status, "\u6388\u6743\u5931\u8D25", error2.description);
         } else {
@@ -25106,6 +25107,8 @@ var DEFAULT_PUBLIC_PATH = "/local-shell-mcp";
 var MAX_MCP_BODY = 8 * 1024 * 1024;
 var SHELL_TOOLS = ["wsh", "wjob", "wstop"];
 var FOR_WEB_TOOLS = [...SHELL_TOOLS, "read", "write", "edit", "read_image"];
+var FUNNEL_RESTART_DELAYS_MS = [2e3, 5e3, 15e3, 3e4, 6e4];
+var FUNNEL_STABLE_MS = 6e4;
 var USAGE = `Usage:
   node local-shell-mcp.mjs --public-base-url <https://host> [options]
   node local-shell-mcp.mjs --public-host <host> [options]
@@ -25288,15 +25291,17 @@ async function main() {
   if (useFunnel) {
     const base = new URL(publicBase);
     if (base.protocol !== "https:") throw new Error("--funnel requires an https public base URL");
-    const funnelPort = base.port || "443";
-    if (!["443", "8443", "10000"].includes(funnelPort)) {
+    const funnelPort2 = base.port || "443";
+    if (!["443", "8443", "10000"].includes(funnelPort2)) {
       throw new Error("Tailscale Funnel can only publish ports 443, 8443, or 10000");
     }
   }
+  const logTimestamp = () => (/* @__PURE__ */ new Date()).toISOString();
+  const logError = (...args) => console.error(logTimestamp(), ...args);
   const logger = {
-    error: (...args) => console.error(...args),
-    warn: (...args) => console.error(...args),
-    debug: debug ? (...args) => console.error("[debug]", ...args) : () => {
+    error: logError,
+    warn: logError,
+    debug: debug ? (...args) => console.error(logTimestamp(), "[debug]", ...args) : () => {
     }
   };
   const provider = new OAuthProvider({ publicBase, mcpPath: publicPath, stateDir, logger });
@@ -25314,7 +25319,62 @@ async function main() {
   const challenge = `Bearer realm="local-shell-mcp", resource_metadata="${provider.prmUrl}"`;
   const forWebChallenge = forWebProvider ? `Bearer realm="local-shell-mcp", resource_metadata="${forWebProvider.prmUrl}"` : null;
   let funnelChild = null;
+  let funnelRestartTimer = null;
+  let funnelRestartAttempt = 0;
+  let funnelStartedAt = 0;
   let shuttingDown = false;
+  const funnelPort = useFunnel ? new URL(publicBase).port || "443" : null;
+  function findFunnelTailscale() {
+    return values.tailscale || process.env.LOCAL_SHELL_MCP_TAILSCALE || (process.platform === "win32" && fs3.existsSync("C:\\Program Files\\Tailscale\\tailscale.exe") ? "C:\\Program Files\\Tailscale\\tailscale.exe" : "tailscale");
+  }
+  function scheduleFunnelRestart(reason) {
+    if (shuttingDown || funnelRestartTimer) return;
+    if (funnelStartedAt && Date.now() - funnelStartedAt >= FUNNEL_STABLE_MS) {
+      funnelRestartAttempt = 0;
+    }
+    const delay = FUNNEL_RESTART_DELAYS_MS[Math.min(funnelRestartAttempt, FUNNEL_RESTART_DELAYS_MS.length - 1)];
+    funnelRestartAttempt += 1;
+    logger.warn(`[local-shell-mcp] Funnel ${reason}; restarting in ${Math.ceil(delay / 1e3)}s (attempt ${funnelRestartAttempt})`);
+    funnelRestartTimer = setTimeout(() => {
+      funnelRestartTimer = null;
+      startFunnel();
+    }, delay);
+    funnelRestartTimer.unref?.();
+  }
+  function startFunnel() {
+    if (!useFunnel || shuttingDown || funnelChild) return;
+    let child;
+    try {
+      child = spawn2(findFunnelTailscale(), ["funnel", `--https=${funnelPort}`, `http://127.0.0.1:${port}`], {
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"]
+      });
+    } catch (error2) {
+      logger.error(`[local-shell-mcp] Funnel failed to start: ${error2.message}`);
+      funnelStartedAt = 0;
+      scheduleFunnelRestart("failed to start");
+      return;
+    }
+    funnelChild = child;
+    funnelStartedAt = Date.now();
+    let failed = false;
+    child.stdout.on("data", (chunk) => process.stdout.write(chunk));
+    child.stderr.on("data", (chunk) => process.stderr.write(chunk));
+    child.on("error", (error2) => {
+      logger.error(`[local-shell-mcp] Funnel failed to start: ${error2.message}`);
+      if (failed) return;
+      failed = true;
+      if (funnelChild === child) funnelChild = null;
+      scheduleFunnelRestart("failed to start");
+    });
+    child.on("exit", (code, signal) => {
+      logger.error(`[local-shell-mcp] Funnel process exited: code=${code} signal=${signal}`);
+      if (failed) return;
+      failed = true;
+      if (funnelChild === child) funnelChild = null;
+      scheduleFunnelRestart("exited");
+    });
+  }
   async function handleMcp(req, res, authProvider, challengeHeader, includeFileTools) {
     if (req.method === "OPTIONS") {
       res.writeHead(204, { Allow: "HEAD, POST, OPTIONS", "Cache-Control": "no-store" });
@@ -25325,7 +25385,8 @@ async function main() {
     const authInfo = token ? authProvider.verifyAccessToken(token) : null;
     if (!authInfo) {
       const body2 = { error: "invalid_token", error_description: "Authentication required" };
-      if (debug) logger.debug(`[mcp] unauthorized method=${req.method}`);
+      if (token) logger.warn(`[mcp] access token rejected method=${req.method} endpoint=${authProvider.mcpUrl}`);
+      else if (debug) logger.debug(`[mcp] unauthorized method=${req.method}`);
       writeJson(res, 401, body2, { "WWW-Authenticate": challengeHeader });
       return;
     }
@@ -25457,22 +25518,7 @@ async function main() {
     server.once("error", reject);
     server.listen(port, bind, resolve);
   });
-  if (useFunnel) {
-    let tailscale = values.tailscale || process.env.LOCAL_SHELL_MCP_TAILSCALE;
-    if (!tailscale) {
-      const standard = "C:\\Program Files\\Tailscale\\tailscale.exe";
-      tailscale = process.platform === "win32" && fs3.existsSync(standard) ? standard : "tailscale";
-    }
-    const funnelPort = new URL(publicBase).port || "443";
-    funnelChild = spawn2(tailscale, ["funnel", `--https=${funnelPort}`, `http://127.0.0.1:${port}`], {
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"]
-    });
-    funnelChild.stdout.on("data", (chunk) => process.stdout.write(chunk));
-    funnelChild.stderr.on("data", (chunk) => process.stderr.write(chunk));
-    funnelChild.on("error", (error2) => logger.error(`[local-shell-mcp] Funnel failed to start: ${error2.message}`));
-    funnelChild.on("exit", (code, signal) => logger.error(`[local-shell-mcp] Funnel process exited: code=${code} signal=${signal}`));
-  }
+  if (useFunnel) startFunnel();
   const ready = {
     service: "local-shell-mcp",
     ready: true,
@@ -25500,6 +25546,10 @@ async function main() {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.warn(`[local-shell-mcp] shutting down (${reason})`);
+    if (funnelRestartTimer) {
+      clearTimeout(funnelRestartTimer);
+      funnelRestartTimer = null;
+    }
     manager.killAll();
     if (funnelChild && !funnelChild.killed) {
       try {

@@ -19,6 +19,16 @@ function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function waitFor(check, { timeoutMs = 10000, intervalMs = 100 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const value = check();
+    if (value) return value;
+    await delay(intervalMs);
+  }
+  return check();
+}
+
 function sha256Base64Url(value) {
   return crypto.createHash('sha256').update(value, 'utf8').digest('base64url');
 }
@@ -38,7 +48,7 @@ async function freePort() {
   return port;
 }
 
-function startServer({ port, stateDir, publicBase, forWebPath, env }) {
+function startServer({ port, stateDir, publicBase, forWebPath, env, extraArgs = [], debug = true }) {
   const args = [
     BUNDLE,
     '--public-base-url', publicBase,
@@ -46,9 +56,10 @@ function startServer({ port, stateDir, publicBase, forWebPath, env }) {
     '--port', String(port),
     '--state-dir', stateDir,
     '--sync-wait-ms', '2000',
-    '--debug',
   ];
   if (forWebPath) args.push('--for-web-path', forWebPath);
+  if (debug) args.push('--debug');
+  args.push(...extraArgs);
   const child = spawn(
     process.execPath,
     args,
@@ -977,6 +988,85 @@ test('local-shell-mcp-for-web exposes file tools with isolated OAuth', async () 
       for (const dir of [stateDir, fileBase, outsideDir, imageDir]) {
         try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
       }
+    }
+  }
+});
+
+test('OAuth failures are logged with timestamps without --debug', async () => {
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'local-shell-mcp-oauth-log-'));
+  const { child, ready, logs } = startServer({ port, stateDir, publicBase: base, debug: false });
+  try {
+    await ready;
+    const res = await fetch(`${base}/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        client_id: 'missing-client',
+        client_secret: 'not-a-secret',
+        refresh_token: 'not-a-token',
+      }).toString(),
+    });
+    assert.equal(res.status, 401);
+    assert.equal((await res.json()).error, 'invalid_client');
+
+    const failureLine = await waitFor(() => {
+      const lines = logs().stderr.split(/\r?\n/).filter((line) => line.includes('token client authentication failed'));
+      return lines.length > 0 ? lines[lines.length - 1] : null;
+    }, { timeoutMs: 5000 });
+    assert.ok(failureLine, `expected OAuth failure log; stderr=${logs().stderr}`);
+    assert.match(failureLine, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z /);
+    assert.match(failureLine, /client=missing-client/);
+  } catch (error) {
+    const captured = logs();
+    console.error('--- server stdout ---');
+    console.error(captured.stdout);
+    console.error('--- server stderr ---');
+    console.error(captured.stderr);
+    throw error;
+  } finally {
+    await stopServer(child);
+    if (!process.env.LS_MCP_KEEP_TEST_STATE) {
+      try { fs.rmSync(stateDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+  }
+});
+
+test('Funnel child restarts with backoff after exiting', async () => {
+  const port = await freePort();
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'local-shell-mcp-funnel-'));
+  const { child, ready, logs } = startServer({
+    port,
+    stateDir,
+    publicBase: 'https://funnel-test.invalid',
+    debug: false,
+    extraArgs: ['--funnel', '--tailscale', process.execPath],
+  });
+  try {
+    const info = await ready;
+    assert.equal(info.funnel, true);
+
+    const stderr = await waitFor(() => {
+      const text = logs().stderr;
+      return text.includes('restarting in 5s (attempt 2)') ? text : null;
+    }, { timeoutMs: 15000 });
+    assert.ok(stderr, `expected Funnel restart logs; stderr=${logs().stderr}`);
+    assert.match(stderr, /restarting in 2s \(attempt 1\)/);
+    assert.match(stderr, /restarting in 5s \(attempt 2\)/);
+    assert.match(stderr, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \[local-shell-mcp\] Funnel process exited/m);
+  } catch (error) {
+    const captured = logs();
+    console.error('--- server stdout ---');
+    console.error(captured.stdout);
+    console.error('--- server stderr ---');
+    console.error(captured.stderr);
+    throw error;
+  } finally {
+    await stopServer(child);
+    if (!process.env.LS_MCP_KEEP_TEST_STATE) {
+      try { fs.rmSync(stateDir, { recursive: true, force: true }); } catch { /* ignore */ }
     }
   }
 });

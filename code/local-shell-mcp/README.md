@@ -66,7 +66,7 @@ https://<your-machine>.<tailnet>.ts.net/local-shell-mcp
 https://<your-machine>.<tailnet>.ts.net/local-shell-mcp-for-web
 ```
 
-启动后会打印公网 URL、本机批准码以及批准码文件位置。`--funnel` 会让本服务启动一个前台 `tailscale funnel --https=443 http://127.0.0.1:38475` 子进程；本服务退出时一并停止它。给出的公网 URL 应在启动完成后才配置到 Gemini。
+启动后会打印公网 URL、本机批准码以及批准码文件位置。`--funnel` 会让本服务启动一个前台 `tailscale funnel --https=443 http://127.0.0.1:38475` 子进程；本服务退出时一并停止它；子进程异常退出时按 2 秒到 60 秒退避自动重启。给出的公网 URL 应在启动完成后才配置到 Gemini。
 
 常用参数：
 
@@ -79,9 +79,9 @@ https://<your-machine>.<tailnet>.ts.net/local-shell-mcp-for-web
 | `--port` | `38475` | 本机回环端口 |
 | `--state-dir` | `%LOCALAPPDATA%\local-shell-mcp` | OAuth 状态、批准码、审计日志目录 |
 | `--sync-wait-ms` | `45000` | `wsh` / `wjob(wait)` 每次最多等待多久 |
-| `--funnel` | 关 | 由本服务起停 Tailscale Funnel 子进程 |
+| `--funnel` | 关 | 由本服务起停 Tailscale Funnel 子进程；异常退出时按退避自动重启 |
 | `--tailscale` | 常见安装路径或 PATH | Tailscale 可执行文件 |
-| `--debug` | 关 | 向 stderr 输出请求与协议调试信息（不含令牌和批准码） |
+| `--debug` | 关 | 向 stderr 输出带时间戳的请求与协议调试信息（不含令牌和批准码）；OAuth 失败和 Funnel 重启日志始终输出 |
 
 只支持回环监听（`127.0.0.1` 或 `::1`）。公网暴露由 Tailscale Funnel 完成。
 
@@ -212,6 +212,7 @@ pnpm test
 `test/integration.test.mjs` 启动临时本地服务，验证：
 
 - 旧入口：OAuth 元数据、DCR 回调白名单、PKCE、Basic / `client_secret_post` / public client 三种令牌请求、刷新令牌、MCP initialize/tools/list/tools/call、`wsh` 正常退出/非零退出/cwd、长任务轮询、`wstop`、输出上限和审计日志。
+- 进程可靠性：Funnel 子进程退出后的退避重启，以及未开启 `--debug` 时的带时间戳 OAuth 失败日志。
 - `local-shell-mcp-for-web`：两套 OAuth 元数据与发现路径、客户端和令牌隔离、受控 Google user-bound 回调通配、两个入口的工具清单、`read` 分页与截断、`write` 创建父目录/覆盖/大请求、`edit` 唯一匹配/BOM/CRLF、无工作区限制的绝对路径、`read_image` 原样返回/超 2048 缩放/超 1 MiB 压缩/不支持格式，以及旧入口在双入口模式下的回归。
 - `test/oauth-redirect.test.mjs`：Google user-bound 回调的 `/r/`、`/a/` 家族通配及拒绝跨家族、带 query/hash、非 user-bound 路径、非 Google 主机和非 HTTPS 地址。
 

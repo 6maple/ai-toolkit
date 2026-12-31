@@ -651,6 +651,7 @@ ${message ? `<p class="error">${htmlEscape(message)}</p>` : ''}
     const client = this.clients.get(creds.clientId);
     if (!client || !this.verifyClientCredential(client, creds.clientSecret)) {
       const err = new OAuthHttpError(401, 'invalid_client', 'Client authentication failed');
+      this.logger.warn?.(`[oauth] token client authentication failed client=${creds.clientId || '-'}`);
       const headers = { 'WWW-Authenticate': 'Basic realm="local-shell-mcp"' };
       sendJson(res, 401, { error: err.code, error_description: err.description }, headers);
       return;
@@ -879,7 +880,7 @@ ${message ? `<p class="error">${htmlEscape(message)}</p>` : ''}
         return true;
       }
       if (error instanceof OAuthHttpError) {
-        this.logger.debug?.(`[oauth] ${req.method} ${pathname} -> ${error.status} ${error.code}: ${error.description}`);
+        this.logger.warn?.(`[oauth] ${req.method} ${pathname} -> ${error.status} ${error.code}: ${error.description}`);
         if (pathname === this.authorizePath || pathname === this.approvePath) {
           sendHtmlError(res, error.status, '授权失败', error.description);
         } else {
