@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { OAuthProvider } from './oauth.mjs';
 import { JobManager, createMcpServer } from './tools.mjs';
+import { getDefaultSkillDirs, isDirectLoopbackSkillRequest, scanLocalSkills } from './local-skills.mjs';
 
 const VERSION = '1.0.0';
 const DEFAULT_PUBLIC_PATH = '/local-shell-mcp';
@@ -25,6 +26,7 @@ Options:
   --public-host <host>      Shorthand for https://<host>
   --public-path <path>      MCP endpoint path (default ${DEFAULT_PUBLIC_PATH})
   --for-web-path <path>     Enable the full file-tools MCP endpoint at this path
+  --web-only                Disable --public-path shell-only endpoint (requires --for-web-path)
   --port <port>             Local loopback port (default 38475)
   --bind <address>          Loopback bind address (default 127.0.0.1)
   --state-dir <dir>         OAuth/audit state directory (default per-user local app data)
@@ -166,6 +168,7 @@ async function main() {
       'public-host': { type: 'string' },
       'public-path': { type: 'string', default: DEFAULT_PUBLIC_PATH },
       'for-web-path': { type: 'string' },
+      'web-only': { type: 'boolean', default: false },
       port: { type: 'string', default: '38475' },
       bind: { type: 'string', default: '127.0.0.1' },
       'state-dir': { type: 'string' },
@@ -199,6 +202,10 @@ async function main() {
   const publicPath = normalizePublicPath(values['public-path']);
   const rawForWebPath = values['for-web-path'] || process.env.LOCAL_SHELL_MCP_FOR_WEB_PATH || '';
   const forWebPath = String(rawForWebPath).trim() ? normalizePublicPath(rawForWebPath) : null;
+  const webOnly = Boolean(values['web-only'] || /^(1|true|yes)$/i.test(String(process.env.LOCAL_SHELL_MCP_WEB_ONLY || '')));
+  if (webOnly && !forWebPath) {
+    throw new Error('--web-only requires --for-web-path');
+  }
   if (forWebPath) {
     if (forWebPath === publicPath) throw new Error('for-web-path must differ from public-path');
     if (
@@ -239,7 +246,9 @@ async function main() {
     debug: debug ? (...args) => console.error(logTimestamp(), '[debug]', ...args) : () => {},
   };
 
-  const provider = new OAuthProvider({ publicBase, mcpPath: publicPath, stateDir, logger });
+  const provider = webOnly
+    ? null
+    : new OAuthProvider({ publicBase, mcpPath: publicPath, stateDir, logger });
   const forWebProvider = forWebPath
     ? new OAuthProvider({
         publicBase,
@@ -253,7 +262,9 @@ async function main() {
     : null;
   const manager = new JobManager({ stateDir, logger, syncWaitMs });
   const allowedHosts = makeAllowedHosts(publicBase);
-  const challenge = `Bearer realm="local-shell-mcp", resource_metadata="${provider.prmUrl}"`;
+  const challenge = provider
+    ? `Bearer realm="local-shell-mcp", resource_metadata="${provider.prmUrl}"`
+    : null;
   const forWebChallenge = forWebProvider
     ? `Bearer realm="local-shell-mcp", resource_metadata="${forWebProvider.prmUrl}"`
     : null;
@@ -423,13 +434,34 @@ async function main() {
         writeText(res, 403, 'Forbidden');
         return;
       }
+
+      if (url.pathname === '/local-skills') {
+        if (!isDirectLoopbackSkillRequest(req, port)) {
+          writeText(res, 403, 'Forbidden');
+          return;
+        }
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          writeText(res, 405, 'Method Not Allowed', { Allow: 'GET, HEAD' });
+          return;
+        }
+        const dirs = getDefaultSkillDirs();
+        const skills = scanLocalSkills(dirs);
+        if (req.method === 'HEAD') {
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': '0', 'Cache-Control': 'no-store' });
+          res.end();
+          return;
+        }
+        writeJson(res, 200, { ok: true, dirs, skills });
+        return;
+      }
+
       const host = String(req.headers.host || '').toLowerCase();
       if (!allowedHosts.has(host)) {
         writeText(res, 403, 'Forbidden host');
         return;
       }
 
-      if (await provider.handle(req, res, url)) return;
+      if (provider && await provider.handle(req, res, url)) return;
       if (forWebProvider && await forWebProvider.handle(req, res, url)) return;
 
       if (url.pathname === '/healthz') {
@@ -437,7 +469,13 @@ async function main() {
           writeText(res, 405, 'Method Not Allowed', { Allow: 'GET, HEAD' });
           return;
         }
-        const health = { ok: true, service: 'local-shell-mcp', oauth: true, tools: SHELL_TOOLS };
+        const health = {
+          ok: true,
+          service: 'local-shell-mcp',
+          oauth: true,
+          web_only: webOnly,
+          ...(provider ? { tools: SHELL_TOOLS } : {}),
+        };
         if (forWebProvider) {
           health.for_web_url = forWebProvider.mcpUrl;
           health.for_web_tools = FOR_WEB_TOOLS;
@@ -453,7 +491,7 @@ async function main() {
         return;
       }
 
-      if (url.pathname === publicPath) {
+      if (provider && url.pathname === publicPath) {
         await handleMcp(req, res, provider, challenge, false);
         return;
       }
@@ -482,18 +520,18 @@ async function main() {
 
   if (useFunnel) startFunnel();
 
+  const activeOwnerProvider = provider ?? forWebProvider;
   const ready = {
     service: 'local-shell-mcp',
     ready: true,
     pid: process.pid,
-    public_url: provider.mcpUrl,
+    ...(provider ? { public_url: provider.mcpUrl, public_path: publicPath, tools: SHELL_TOOLS } : {}),
     public_base: publicBase,
-    public_path: publicPath,
+    web_only: webOnly,
     port,
     bind,
     state_dir: stateDir,
     oauth: true,
-    tools: SHELL_TOOLS,
     funnel: useFunnel,
     version: VERSION,
   };
@@ -503,8 +541,8 @@ async function main() {
     ready.for_web_tools = FOR_WEB_TOOLS;
   }
   console.log(JSON.stringify(ready));
-  console.log(`[local-shell-mcp] owner approval code: ${provider.ownerCode}`);
-  console.log(`[local-shell-mcp] owner code file: ${provider.ownerPath}`);
+  console.log(`[local-shell-mcp] owner approval code: ${activeOwnerProvider.ownerCode}`);
+  console.log(`[local-shell-mcp] owner code file: ${activeOwnerProvider.ownerPath}`);
 
   const shutdown = (reason) => {
     if (shuttingDown) return;

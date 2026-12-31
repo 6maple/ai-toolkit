@@ -3258,8 +3258,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path5) {
-      let input = path5;
+    function removeDotSegments(path6) {
+      let input = path6;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3333,11 +3333,11 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function removeDotSegmentsRelative(path5) {
-      if (path5 === "" || path5[0] === "/") {
-        return removeDotSegments(path5);
+    function removeDotSegmentsRelative(path6) {
+      if (path6 === "" || path6[0] === "/") {
+        return removeDotSegments(path6);
       }
-      const segments = path5.split("/");
+      const segments = path6.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -3700,8 +3700,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path5 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path5 && path5 !== "/" ? path5 : void 0;
+        const path6 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path6 && path6 !== "/" ? path6 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7238,12 +7238,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs4, exportName) {
+    function addFormats(ajv, list, fs5, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs4[f]);
+        ajv.addFormat(f, fs5[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -7252,10 +7252,10 @@ var require_dist = __commonJS({
 });
 
 // src/main.mjs
-import fs3 from "node:fs";
+import fs4 from "node:fs";
 import http from "node:http";
-import os3 from "node:os";
-import path4 from "node:path";
+import os4 from "node:os";
+import path5 from "node:path";
 import { spawn as spawn2 } from "node:child_process";
 import { parseArgs } from "node:util";
 
@@ -7277,8 +7277,8 @@ var validateRequestTarget = (target) => {
   if (backslash !== -1 && (query === -1 || backslash < query)) {
     throw new RequestError("Backslash in request path");
   }
-  const path5 = query === -1 ? target : target.slice(0, query);
-  if (path5.includes("%") && reEncodedDotSegment.test(path5)) {
+  const path6 = query === -1 ? target : target.slice(0, query);
+  if (path6.includes("%") && reEncodedDotSegment.test(path6)) {
     throw new RequestError("Encoded dot segment in request path");
   }
 };
@@ -8135,10 +8135,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path5) {
-  if (!path5)
+function getElementAtPath(obj, path6) {
+  if (!path6)
     return obj;
-  return path5.reduce((acc, key) => acc?.[key], obj);
+  return path6.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -8547,11 +8547,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path5, issues) {
+function prefixIssues(path6, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path5);
+    iss.path.unshift(path6);
     return iss;
   });
 }
@@ -8698,16 +8698,16 @@ function flattenError(error2, mapper = (issue2) => issue2.message) {
 }
 function formatError(error2, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error3, path5 = []) => {
+  const processError = (error3, path6 = []) => {
     for (const issue2 of error3.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path5, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path6, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path5, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path6, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path5, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path6, ...issue2.path]);
       } else {
-        const fullpath = [...path5, ...issue2.path];
+        const fullpath = [...path6, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -16746,8 +16746,8 @@ function getErrorMap() {
 
 // node_modules/.pnpm/zod@4.4.3/node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path5, errorMaps, issueData } = params;
-  const fullPath = [...path5, ...issueData.path || []];
+  const { data, path: path6, errorMaps, issueData } = params;
+  const fullPath = [...path6, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -16862,11 +16862,11 @@ var errorUtil;
 
 // node_modules/.pnpm/zod@4.4.3/node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path5, key) {
+  constructor(parent, value, path6, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path5;
+    this._path = path6;
     this._key = key;
   }
   get path() {
@@ -25101,6 +25101,117 @@ function createMcpServer(manager, authInfo, { includeFileTools = false } = {}) {
   return server;
 }
 
+// src/local-skills.mjs
+import fs3 from "node:fs";
+import os3 from "node:os";
+import path4 from "node:path";
+function getDefaultSkillDirs() {
+  const envDirs = process.env.LOCAL_SHELL_MCP_SKILLS_DIRS;
+  if (envDirs && envDirs.trim()) {
+    return envDirs.split(path4.delimiter).map((d) => d.trim()).filter(Boolean);
+  }
+  return [path4.join(os3.homedir(), ".agents", "skills")];
+}
+function parseSkillFrontmatter(rawText, fallbackName) {
+  const text = String(rawText || "").replace(/\r\n?/g, "\n");
+  let name = fallbackName;
+  let description = "";
+  const fmMatch = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(text);
+  if (fmMatch) {
+    const lines = fmMatch[1].split("\n");
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      const nameMatch = /^name:\s*(.+)$/.exec(line);
+      if (nameMatch) {
+        const parsed = nameMatch[1].trim().replace(/^["']|["']$/g, "");
+        if (parsed) name = parsed;
+        continue;
+      }
+      const descMatch = /^description:\s*(.*)$/.exec(line);
+      if (descMatch) {
+        const val = descMatch[1].trim();
+        if (val === ">-" || val === ">" || val === "|" || val === "|-") {
+          const collected = [];
+          while (i + 1 < lines.length && /^[ \t]+/.test(lines[i + 1])) {
+            i += 1;
+            collected.push(lines[i].trim());
+          }
+          description = collected.join(" ").trim();
+        } else {
+          description = val.replace(/^["']|["']$/g, "");
+        }
+      }
+    }
+  }
+  return { name, description };
+}
+function scanLocalSkills(dirs = getDefaultSkillDirs()) {
+  const seen = /* @__PURE__ */ new Set();
+  const skills = [];
+  for (const dir of dirs) {
+    let entries;
+    try {
+      entries = fs3.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const subDir = path4.join(dir, entry.name);
+      let isDir = entry.isDirectory();
+      if (!isDir && entry.isSymbolicLink()) {
+        try {
+          isDir = fs3.statSync(subDir).isDirectory();
+        } catch {
+          isDir = false;
+        }
+      }
+      if (!isDir) continue;
+      const skillPath = path4.join(subDir, "SKILL.md");
+      let raw;
+      try {
+        raw = fs3.readFileSync(skillPath, "utf8");
+      } catch {
+        continue;
+      }
+      const { name, description } = parseSkillFrontmatter(raw, entry.name);
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      skills.push({
+        name,
+        description,
+        path: skillPath
+      });
+    }
+  }
+  skills.sort((a, b) => a.name.localeCompare(b.name));
+  return skills;
+}
+function isDirectLoopbackSkillRequest(req, port) {
+  const remote = String(req?.socket?.remoteAddress || "");
+  if (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(remote)) return false;
+  const headers = req?.headers || {};
+  const host = String(headers.host || "").toLowerCase();
+  const allowedLocalHosts = /* @__PURE__ */ new Set([
+    `127.0.0.1:${port}`,
+    `localhost:${port}`,
+    `[::1]:${port}`
+  ]);
+  if (!allowedLocalHosts.has(host)) return false;
+  const proxyHeaders = [
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "forwarded",
+    "tailscale-user-login",
+    "tailscale-user-name"
+  ];
+  for (const h of proxyHeaders) {
+    if (headers[h]) return false;
+  }
+  return true;
+}
+
 // src/main.mjs
 var VERSION = "1.0.0";
 var DEFAULT_PUBLIC_PATH = "/local-shell-mcp";
@@ -25118,6 +25229,7 @@ Options:
   --public-host <host>      Shorthand for https://<host>
   --public-path <path>      MCP endpoint path (default ${DEFAULT_PUBLIC_PATH})
   --for-web-path <path>     Enable the full file-tools MCP endpoint at this path
+  --web-only                Disable --public-path shell-only endpoint (requires --for-web-path)
   --port <port>             Local loopback port (default 38475)
   --bind <address>          Loopback bind address (default 127.0.0.1)
   --state-dir <dir>         OAuth/audit state directory (default per-user local app data)
@@ -25129,9 +25241,9 @@ Options:
   --version                 Show version
 `;
 function defaultStateDir() {
-  if (process.env.LOCAL_SHELL_MCP_STATE_DIR) return path4.resolve(process.env.LOCAL_SHELL_MCP_STATE_DIR);
-  if (process.platform === "win32") return path4.join(process.env.LOCALAPPDATA || path4.join(os3.homedir(), "AppData", "Local"), "local-shell-mcp");
-  return path4.join(os3.homedir(), ".local", "share", "local-shell-mcp");
+  if (process.env.LOCAL_SHELL_MCP_STATE_DIR) return path5.resolve(process.env.LOCAL_SHELL_MCP_STATE_DIR);
+  if (process.platform === "win32") return path5.join(process.env.LOCALAPPDATA || path5.join(os4.homedir(), "AppData", "Local"), "local-shell-mcp");
+  return path5.join(os4.homedir(), ".local", "share", "local-shell-mcp");
 }
 function isLoopbackHostname(hostname) {
   const h = String(hostname || "").toLowerCase();
@@ -25247,6 +25359,7 @@ async function main() {
       "public-host": { type: "string" },
       "public-path": { type: "string", default: DEFAULT_PUBLIC_PATH },
       "for-web-path": { type: "string" },
+      "web-only": { type: "boolean", default: false },
       port: { type: "string", default: "38475" },
       bind: { type: "string", default: "127.0.0.1" },
       "state-dir": { type: "string" },
@@ -25275,6 +25388,10 @@ async function main() {
   const publicPath = normalizePublicPath(values["public-path"]);
   const rawForWebPath = values["for-web-path"] || process.env.LOCAL_SHELL_MCP_FOR_WEB_PATH || "";
   const forWebPath = String(rawForWebPath).trim() ? normalizePublicPath(rawForWebPath) : null;
+  const webOnly = Boolean(values["web-only"] || /^(1|true|yes)$/i.test(String(process.env.LOCAL_SHELL_MCP_WEB_ONLY || "")));
+  if (webOnly && !forWebPath) {
+    throw new Error("--web-only requires --for-web-path");
+  }
   if (forWebPath) {
     if (forWebPath === publicPath) throw new Error("for-web-path must differ from public-path");
     if (forWebPath === "/healthz" || forWebPath === "/register" || forWebPath === "/authorize" || forWebPath === "/token" || forWebPath === "/oauth" || forWebPath.startsWith("/oauth/") || forWebPath === "/.well-known" || forWebPath.startsWith("/.well-known/")) {
@@ -25284,7 +25401,7 @@ async function main() {
   const port = parsePort(values.port);
   const bind = String(values.bind || "127.0.0.1");
   if (!["127.0.0.1", "::1"].includes(bind)) throw new Error("bind must be 127.0.0.1 or ::1");
-  const stateDir = path4.resolve(values["state-dir"] || defaultStateDir());
+  const stateDir = path5.resolve(values["state-dir"] || defaultStateDir());
   const syncWaitMs = parsePositiveInt(values["sync-wait-ms"], "sync-wait-ms");
   const debug = Boolean(values.debug);
   const useFunnel = Boolean(values.funnel);
@@ -25304,7 +25421,7 @@ async function main() {
     debug: debug ? (...args) => console.error(logTimestamp(), "[debug]", ...args) : () => {
     }
   };
-  const provider = new OAuthProvider({ publicBase, mcpPath: publicPath, stateDir, logger });
+  const provider = webOnly ? null : new OAuthProvider({ publicBase, mcpPath: publicPath, stateDir, logger });
   const forWebProvider = forWebPath ? new OAuthProvider({
     publicBase,
     mcpPath: forWebPath,
@@ -25316,7 +25433,7 @@ async function main() {
   }) : null;
   const manager = new JobManager({ stateDir, logger, syncWaitMs });
   const allowedHosts = makeAllowedHosts(publicBase);
-  const challenge = `Bearer realm="local-shell-mcp", resource_metadata="${provider.prmUrl}"`;
+  const challenge = provider ? `Bearer realm="local-shell-mcp", resource_metadata="${provider.prmUrl}"` : null;
   const forWebChallenge = forWebProvider ? `Bearer realm="local-shell-mcp", resource_metadata="${forWebProvider.prmUrl}"` : null;
   let funnelChild = null;
   let funnelRestartTimer = null;
@@ -25325,7 +25442,7 @@ async function main() {
   let shuttingDown = false;
   const funnelPort = useFunnel ? new URL(publicBase).port || "443" : null;
   function findFunnelTailscale() {
-    return values.tailscale || process.env.LOCAL_SHELL_MCP_TAILSCALE || (process.platform === "win32" && fs3.existsSync("C:\\Program Files\\Tailscale\\tailscale.exe") ? "C:\\Program Files\\Tailscale\\tailscale.exe" : "tailscale");
+    return values.tailscale || process.env.LOCAL_SHELL_MCP_TAILSCALE || (process.platform === "win32" && fs4.existsSync("C:\\Program Files\\Tailscale\\tailscale.exe") ? "C:\\Program Files\\Tailscale\\tailscale.exe" : "tailscale");
   }
   function scheduleFunnelRestart(reason) {
     if (shuttingDown || funnelRestartTimer) return;
@@ -25469,19 +25586,44 @@ async function main() {
         writeText(res, 403, "Forbidden");
         return;
       }
+      if (url.pathname === "/local-skills") {
+        if (!isDirectLoopbackSkillRequest(req, port)) {
+          writeText(res, 403, "Forbidden");
+          return;
+        }
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          writeText(res, 405, "Method Not Allowed", { Allow: "GET, HEAD" });
+          return;
+        }
+        const dirs = getDefaultSkillDirs();
+        const skills = scanLocalSkills(dirs);
+        if (req.method === "HEAD") {
+          res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Content-Length": "0", "Cache-Control": "no-store" });
+          res.end();
+          return;
+        }
+        writeJson(res, 200, { ok: true, dirs, skills });
+        return;
+      }
       const host = String(req.headers.host || "").toLowerCase();
       if (!allowedHosts.has(host)) {
         writeText(res, 403, "Forbidden host");
         return;
       }
-      if (await provider.handle(req, res, url)) return;
+      if (provider && await provider.handle(req, res, url)) return;
       if (forWebProvider && await forWebProvider.handle(req, res, url)) return;
       if (url.pathname === "/healthz") {
         if (req.method !== "GET" && req.method !== "HEAD") {
           writeText(res, 405, "Method Not Allowed", { Allow: "GET, HEAD" });
           return;
         }
-        const health = { ok: true, service: "local-shell-mcp", oauth: true, tools: SHELL_TOOLS };
+        const health = {
+          ok: true,
+          service: "local-shell-mcp",
+          oauth: true,
+          web_only: webOnly,
+          ...provider ? { tools: SHELL_TOOLS } : {}
+        };
         if (forWebProvider) {
           health.for_web_url = forWebProvider.mcpUrl;
           health.for_web_tools = FOR_WEB_TOOLS;
@@ -25496,7 +25638,7 @@ async function main() {
         else res.end(body);
         return;
       }
-      if (url.pathname === publicPath) {
+      if (provider && url.pathname === publicPath) {
         await handleMcp(req, res, provider, challenge, false);
         return;
       }
@@ -25519,18 +25661,18 @@ async function main() {
     server.listen(port, bind, resolve);
   });
   if (useFunnel) startFunnel();
+  const activeOwnerProvider = provider ?? forWebProvider;
   const ready = {
     service: "local-shell-mcp",
     ready: true,
     pid: process.pid,
-    public_url: provider.mcpUrl,
+    ...provider ? { public_url: provider.mcpUrl, public_path: publicPath, tools: SHELL_TOOLS } : {},
     public_base: publicBase,
-    public_path: publicPath,
+    web_only: webOnly,
     port,
     bind,
     state_dir: stateDir,
     oauth: true,
-    tools: SHELL_TOOLS,
     funnel: useFunnel,
     version: VERSION
   };
@@ -25540,8 +25682,8 @@ async function main() {
     ready.for_web_tools = FOR_WEB_TOOLS;
   }
   console.log(JSON.stringify(ready));
-  console.log(`[local-shell-mcp] owner approval code: ${provider.ownerCode}`);
-  console.log(`[local-shell-mcp] owner code file: ${provider.ownerPath}`);
+  console.log(`[local-shell-mcp] owner approval code: ${activeOwnerProvider.ownerCode}`);
+  console.log(`[local-shell-mcp] owner code file: ${activeOwnerProvider.ownerPath}`);
   const shutdown = (reason) => {
     if (shuttingDown) return;
     shuttingDown = true;
