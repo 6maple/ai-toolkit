@@ -1,0 +1,6 @@
+overrides:
+  "@vitejs/plugin-react": "^5.0.4"
+
+allowBuilds:
+  esbuild: true
+  spawn-sync: false

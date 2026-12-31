@@ -1,0 +1,94 @@
+@import "tailwindcss" source(none);
+@source "../entrypoints/gemini.content";
+@source "../components/ui";
+
+:host {
+  display: block !important;
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+.gpb-root {
+  --gpb-surface: #f0f4f9;
+  --gpb-surface-hover: #e4eaf3;
+  --gpb-border: rgba(31, 31, 31, 0.14);
+  --gpb-border-strong: rgba(31, 31, 31, 0.24);
+  --gpb-text: #1f1f1f;
+  --gpb-text-muted: #5f6368;
+  --gpb-accent: #0b57d0;
+  --gpb-accent-bg: rgba(11, 87, 208, 0.12);
+  --gpb-accent-border: rgba(11, 87, 208, 0.45);
+  --gpb-success: #146c2e;
+  --gpb-popover-bg: #ffffff;
+  --gpb-tooltip-bg: #1e1f20;
+  --gpb-tooltip-text: #f1f3f4;
+  --gpb-tooltip-border: rgba(255, 255, 255, 0.14);
+
+  font-family:
+    "Google Sans",
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    "Microsoft YaHei",
+    sans-serif;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--gpb-text);
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 2px 2px;
+}
+
+.gpb-root[data-theme="dark"] {
+  --gpb-surface: #1e1f20;
+  --gpb-surface-hover: #2a2b2d;
+  --gpb-border: rgba(227, 227, 227, 0.14);
+  --gpb-border-strong: rgba(227, 227, 227, 0.26);
+  --gpb-text: #e3e3e3;
+  --gpb-text-muted: #9aa0a6;
+  --gpb-accent: #a8c7fa;
+  --gpb-accent-bg: rgba(168, 199, 250, 0.16);
+  --gpb-accent-border: rgba(168, 199, 250, 0.55);
+  --gpb-success: #81c995;
+  --gpb-popover-bg: #282a2c;
+  --gpb-tooltip-bg: #282a2c;
+  --gpb-tooltip-text: #e3e3e3;
+  --gpb-tooltip-border: rgba(227, 227, 227, 0.18);
+}
+
+.gpb-root *,
+.gpb-root *::before,
+.gpb-root *::after {
+  box-sizing: border-box;
+}
+
+.gpb-scroll-strip {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.gpb-scroll-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.gpb-chip {
+  background-color: var(--gpb-surface);
+  color: var(--gpb-text);
+  border: 1px solid var(--gpb-border);
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.gpb-chip:hover {
+  background-color: var(--gpb-surface-hover);
+  border-color: var(--gpb-border-strong);
+}
+
+.gpb-chip[data-active="true"] {
+  background-color: var(--gpb-accent-bg);
+  border-color: var(--gpb-accent-border);
+  color: var(--gpb-accent);
+}
