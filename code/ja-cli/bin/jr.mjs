@@ -49,7 +49,7 @@ function defaultExecGh(args, { cwd, env, timeoutMs = 10000 }) {
   };
 }
 
-function parseSubcommandFlags(tokens, allowedFlags) {
+function parseSubcommandFlags(tokens, allowedFlags, booleanFlags = new Set()) {
   const flags = {};
   const positionals = [];
   for (let i = 0; i < tokens.length; i += 1) {
@@ -63,14 +63,23 @@ function parseSubcommandFlags(tokens, allowedFlags) {
         val = tok.slice(eqIdx + 1);
       } else {
         key = tok.slice(2);
+      }
+      if (booleanFlags.has(key)) {
+        if (eqIdx >= 0) {
+          return { error: `参数 "--${key}" 不接受取值。` };
+        }
+        flags[key] = true;
+        continue;
+      }
+      if (!allowedFlags.has(key)) {
+        return { error: `不支持的参数 "--${key}"。` };
+      }
+      if (eqIdx < 0) {
         if (i + 1 >= tokens.length || tokens[i + 1].startsWith('--')) {
           return { error: `参数 "--${key}" 缺少取值。` };
         }
         val = tokens[i + 1];
         i += 1;
-      }
-      if (!allowedFlags.has(key)) {
-        return { error: `不支持的参数 "--${key}"。` };
       }
       if (!val || !val.trim()) {
         return { error: `参数 "--${key}" 取值不能为空。` };
@@ -248,7 +257,8 @@ function resolvePrViaGh({ parsed, explicitGhUser, savedGhUser, cwd, env, execGh 
   const verRes = execGh(['--version'], { cwd, env, timeoutMs: 5000 });
   if (verRes.error || verRes.status !== 0) {
     return {
-      error: `错误：本机未检测到可用的 gh CLI（${summarizeStderr(verRes)}），无法执行 PR 审查。请中止并告知用户。`
+      error: `错误：本机未检测到可用的 gh CLI（${summarizeStderr(verRes)}），无法执行 PR 审查。请中止并告知用户。`,
+      exitCode: 2
     };
   }
 
@@ -312,21 +322,28 @@ function resolvePrViaGh({ parsed, explicitGhUser, savedGhUser, cwd, env, execGh 
     return `错误：无法通过 gh 读取该 PR（已尝试：${triedText}；最后原因：${summary}）。请中止评审并告知用户确认仓库权限或登录对应 GitHub 账号。`;
   };
 
+  const fatalResult = (kind, summary, triedList) => ({
+    error: formatFatalAbort(kind, summary, triedList),
+    exitCode: kind === 'no_repo_context' ? 1 : 2
+  });
+
   // Explicit `--gh-user <login>`: honor strict caller intent without silently switching accounts
   if (explicitGhUser) {
     const tokRes = fetchUserToken(explicitGhUser);
     if (!tokRes.ok) {
       return {
-        error: `错误：无法获取指定 GitHub 账号 "${explicitGhUser}" (${host}) 的凭证（${tokRes.summary}）。请检查该账号是否已通过 gh auth login 登录，或去掉 --gh-user 自动尝试本机其他账号。`
+        error: `错误：无法获取指定 GitHub 账号 "${explicitGhUser}" (${host}) 的凭证（${tokRes.summary}）。请检查该账号是否已通过 gh auth login 登录，或去掉 --gh-user 自动尝试本机其他账号。`,
+        exitCode: 2
       };
     }
     const viewRes = runViewWithToken(tokRes.token);
     if (!viewRes.ok) {
       if (viewRes.kind === 'no_repo_context' || viewRes.kind === 'network') {
-        return { error: formatFatalAbort(viewRes.kind, viewRes.summary, [explicitGhUser]) };
+        return fatalResult(viewRes.kind, viewRes.summary, [explicitGhUser]);
       }
       return {
-        error: `错误：使用指定 GitHub 账号 "${explicitGhUser}" 读取 PR 失败（${viewRes.summary}）。去掉 --gh-user 参数可自动尝试本机其他已登录账号，或请告知用户确认权限。`
+        error: `错误：使用指定 GitHub 账号 "${explicitGhUser}" 读取 PR 失败（${viewRes.summary}）。去掉 --gh-user 参数可自动尝试本机其他已登录账号，或请告知用户确认权限。`,
+        exitCode: 2
       };
     }
     return { data: viewRes.data, matchedGhUser: explicitGhUser };
@@ -345,7 +362,7 @@ function resolvePrViaGh({ parsed, explicitGhUser, savedGhUser, cwd, env, execGh 
         return { data: viewRes.data, matchedGhUser: savedGhUser };
       }
       if (viewRes.kind === 'no_repo_context' || viewRes.kind === 'network') {
-        return { error: formatFatalAbort(viewRes.kind, viewRes.summary, tried) };
+        return fatalResult(viewRes.kind, viewRes.summary, tried);
       }
       lastSummary = viewRes.summary;
     }
@@ -357,7 +374,7 @@ function resolvePrViaGh({ parsed, explicitGhUser, savedGhUser, cwd, env, execGh 
       return { data: viewRes.data, matchedGhUser: null };
     }
     if (viewRes.kind === 'no_repo_context' || viewRes.kind === 'network') {
-      return { error: formatFatalAbort(viewRes.kind, viewRes.summary, tried) };
+      return fatalResult(viewRes.kind, viewRes.summary, tried);
     }
     lastSummary = viewRes.summary;
   }
@@ -413,14 +430,12 @@ function resolvePrViaGh({ parsed, explicitGhUser, savedGhUser, cwd, env, execGh 
       return { data: viewRes.data, matchedGhUser: login };
     }
     if (viewRes.kind === 'no_repo_context' || viewRes.kind === 'network') {
-      return { error: formatFatalAbort(viewRes.kind, viewRes.summary, tried) };
+      return fatalResult(viewRes.kind, viewRes.summary, tried);
     }
     lastSummary = viewRes.summary;
   }
 
-  return {
-    error: formatFatalAbort('auth_or_not_found', lastSummary || summarizeStderr(statusRes), tried)
-  };
+  return fatalResult('auth_or_not_found', lastSummary || summarizeStderr(statusRes), tried);
 }
 
 function extractCanonicalPrIdentity(prData, fallbackHost) {
@@ -490,7 +505,6 @@ function buildCodeNoteSkeleton({ reviewId, targetType, today, baselineText }) {
     `# ${reviewId}`,
     '',
     `- 类型：${targetType}`,
-    '- 状态：进行中',
     `- 更新：${today}`,
     `- 基准：${baselineText}`,
     '- 会话：[sessions.jsonl](./sessions.jsonl)',
@@ -507,7 +521,6 @@ function buildDesignNoteSkeleton({ reviewId, today }) {
     `# ${reviewId}`,
     '',
     '- 类型：design',
-    '- 状态：进行中',
     `- 更新：${today}`,
     '- 对象：（填入方案文件路径、讨论范围或远端链接）',
     '- 会话：[sessions.jsonl](./sessions.jsonl)',
@@ -633,9 +646,13 @@ export function runJrCli(argv, options = {}) {
     return renderListCommand(reviewsRoot, subcmd, env, homedir);
   }
 
-  // `jr pr <target> [--repo ...] [--gh-user ...] [--session ...]`
+  // `jr pr <target> [--repo ...] [--gh-user ...] [--session ...] [--force]`
   if (subcmd === 'pr') {
-    const parsedArgs = parseSubcommandFlags(rest, new Set(['repo', 'gh-user', 'session']));
+    const parsedArgs = parseSubcommandFlags(
+      rest,
+      new Set(['repo', 'gh-user', 'session']),
+      new Set(['force'])
+    );
     if (parsedArgs.error) {
       return { exitCode: 1, stdout: '', stderr: `${parsedArgs.error}\n` };
     }
@@ -644,7 +661,7 @@ export function runJrCli(argv, options = {}) {
         exitCode: 1,
         stdout: '',
         stderr:
-          '用法：jr pr <PR编号或完整链接> [--repo <[host/]owner/repo>] [--gh-user <账号>] [--session <路径或ID>]\n'
+          '用法：jr pr <PR编号或完整链接> [--repo <[host/]owner/repo>] [--gh-user <账号>] [--session <路径或ID>] [--force]\n'
       };
     }
 
@@ -682,14 +699,14 @@ export function runJrCli(argv, options = {}) {
       execGh
     });
     if (ghRes.error) {
-      return { exitCode: 1, stdout: '', stderr: `${ghRes.error}\n` };
+      return { exitCode: ghRes.exitCode ?? 2, stdout: '', stderr: `${ghRes.error}\n` };
     }
 
     const prData = ghRes.data;
     const identity = extractCanonicalPrIdentity(prData, parsedTarget.host);
     if (!identity) {
       return {
-        exitCode: 1,
+        exitCode: 2,
         stdout: '',
         stderr: `错误：无法从 gh 返回的 PR URL "${prData.url}" 生成合法目录标识。\n`
       };
@@ -758,10 +775,57 @@ export function runJrCli(argv, options = {}) {
       const digCount = currentRoundRows.filter((r) => r.stage === 'dig').length;
       const latestMapRow = [...currentRoundRows].reverse().find((r) => r.stage === 'map');
       const roundStartHeadSha = latestMapRow?.start_head_sha ?? prData.headRefOid;
+      const forceFull = Boolean(parsedArgs.flags.force);
+      const isForceFullRound = latestMapRow?.force_full === true;
+      const isDeltaRound = lastCloseIdx >= 0 && !isForceFullRound;
 
-      if (prData.headRefOid !== roundStartHeadSha && digCount === 0) {
-        // Zero sunk dig work -> cleanly advance baseline SHA
-        appendSessionJsonl(sessionsPath, {
+      if (forceFull && digCount > 0) {
+        return {
+          exitCode: 1,
+          stdout: '',
+          stderr: `错误：评审 "${reviewId}" 本轮已有 ${digCount} 批 dig 记录，请先运行 \`jr close ${reviewId}\` 结清本轮，再附加 \`--force\` 重新全量审。\n`
+        };
+      }
+
+      if (forceFull && digCount === 0) {
+        // Explicitly upgrade current unclosed map to full re-review at latest Head
+        promptFile = 'jr-map.md';
+        const mapEntry = {
+          ts: nowIso,
+          cmd: 'pr',
+          target_type: 'pr',
+          stage: 'map',
+          pr_host: host,
+          repo,
+          pr_number: number,
+          pr_url: prData.url,
+          base_ref: prData.baseRefName,
+          base_sha: prData.baseRefOid,
+          head_ref: prData.headRefName,
+          start_head_sha: prData.headRefOid,
+          force_full: true,
+          gh_user: effectiveGhUser,
+          host: session.host,
+          id: session.id,
+          path: session.path,
+          bytes: currentBytes,
+          tokens: currentTokens,
+          reanchored: false
+        };
+        if (prData.headRefOid !== roundStartHeadSha) {
+          mapEntry.previous_head_sha = roundStartHeadSha;
+        }
+        if (prevCloseRow?.reviewed_sha) {
+          mapEntry.previous_reviewed_sha = prevCloseRow.reviewed_sha;
+        }
+        appendSessionJsonl(sessionsPath, mapEntry);
+        banners.push(
+          `> 【强制全量重审】已按 \`--force\` 基于当前提交 \`${prData.headRefOid.slice(0, 8)}\` 切换为全量复审，请按下方指引重建 \`NOTE.md\`。`
+        );
+      } else if (prData.headRefOid !== roundStartHeadSha && digCount === 0) {
+        // Zero sunk dig work -> cleanly advance baseline SHA while preserving delta/force mode
+        promptFile = isDeltaRound ? 'jr-map-delta.md' : 'jr-map.md';
+        const mapEntry = {
           ts: nowIso,
           cmd: 'pr',
           target_type: 'pr',
@@ -782,7 +846,10 @@ export function runJrCli(argv, options = {}) {
           bytes: currentBytes,
           tokens: currentTokens,
           reanchored: false
-        });
+        };
+        if (isForceFullRound) mapEntry.force_full = true;
+        else if (isDeltaRound) mapEntry.previous_reviewed_sha = prevCloseRow?.reviewed_sha ?? null;
+        appendSessionJsonl(sessionsPath, mapEntry);
         banners.push(
           `> 【基准自动更新】远端 PR 已从 \`${roundStartHeadSha.slice(0, 8)}\` 推进至 \`${prData.headRefOid.slice(0, 8)}\`，且本轮尚未进入 \`dig\`，已自动切换至最新基准，请同步核对 \`NOTE.md\`。`
         );
@@ -814,19 +881,48 @@ export function runJrCli(argv, options = {}) {
             `> 【远端新提交提醒】本轮已完成 ${digCount} 批 \`dig\`（锁定基准 \`${roundStartHeadSha.slice(0, 8)}\`），远端最新已变为 \`${prData.headRefOid.slice(0, 8)}\`。请勿按新 Head 覆盖 \`NOTE.md\`：先读 \`${notePath}\`，若原基准切片均已标 \`- [x]\` 请直接运行 \`jr close ${reviewId}\` 结清本轮（若仍有未核切片则先按原锁定 SHA 完成 \`jr dig ${reviewId}\` 再 \`close\`），结清后再重跑 \`jr pr\` 增量复核新提交。`
           );
         } else if (digCount > 0) {
+          promptFile = null;
           banners.push(
             `> 【续审提示】本轮已完成 ${digCount} 批 \`dig\` 记录：先读 \`${notePath}\` 恢复现状，已标 \`- [x]\` 的切片勿推翻重写，直接续接 \`jr dig ${reviewId}\` 或 \`jr close ${reviewId}\`。`
           );
         } else {
+          promptFile = isDeltaRound ? 'jr-map-delta.md' : 'jr-map.md';
           banners.push(
             `> 【续审提示】当前存在未结清建图记录：先读 \`${notePath}\` 恢复现状，补齐切片后运行 \`jr dig ${reviewId}\`。`
           );
         }
       }
     } else if (hasNote && lastCloseIdx >= 0) {
-      // State C: Post-close delta re-review
-      promptFile = 'jr-map-delta.md';
-      appendSessionJsonl(sessionsPath, {
+      // State C: Post-close delta re-review (read-only short-circuit when head_sha unchanged unless --force)
+      const forceFull = Boolean(parsedArgs.flags.force);
+      if (prevCloseRow?.reviewed_sha && prevCloseRow.reviewed_sha === prData.headRefOid && !forceFull) {
+        const gapDays = formatDaysSince(prevCloseRow.ts, nowMs);
+        const gapStr = gapDays !== null ? `（距上次收尾 ${gapDays} 天）` : '';
+        const noChangeLines = [
+          `> 【无新提交】当前远端 \`head_sha\`（\`${prData.headRefOid.slice(0, 8)}\`）与上次收尾 \`reviewed_sha\` 一致，无新增提交，未开启新轮。若用户明确要求基于同一提交重头全量审，请附加 \`--force\` 重新运行。`,
+          '',
+          '---',
+          '## 当前评审环境',
+          `- 评审标识：\`${reviewId}\``,
+          `- 审查类型：远端 PR（\`pr\`）`,
+          `- PR 链接：${prData.url}`,
+          `- PR 标题：${prData.title}（状态：${prData.state}${prData.isDraft ? ', Draft' : ''}）`,
+          `- 已审基准 SHA：\`${prevCloseRow.reviewed_sha}\`${gapStr}`,
+          `- 评审笔记：\`${notePath}\``,
+          `- 下一步：无需增量复核（如需基于同一提交重头全量审，运行 \`jr pr ${prData.url} --force\`）`,
+          `- 当前日期：${today}`
+        ];
+        const ghHint = formatGhCommandHint(effectiveGhUser, host);
+        if (ghHint) noChangeLines.splice(noChangeLines.length - 3, 0, `- ${ghHint}`);
+        return {
+          exitCode: 0,
+          stdout: `${noChangeLines.join('\n')}\n`,
+          stderr: ''
+        };
+      }
+
+      promptFile = forceFull ? 'jr-map.md' : 'jr-map-delta.md';
+      const mapEntry = {
         ts: nowIso,
         cmd: 'pr',
         target_type: 'pr',
@@ -847,12 +943,14 @@ export function runJrCli(argv, options = {}) {
         bytes: currentBytes,
         tokens: currentTokens,
         reanchored: false
-      });
-      if (prevCloseRow?.reviewed_sha && prevCloseRow.reviewed_sha === prData.headRefOid) {
+      };
+      if (forceFull) {
+        mapEntry.force_full = true;
         banners.push(
-          `> 【无新提交提醒】当前远端 \`head_sha\`（\`${prData.headRefOid.slice(0, 8)}\`）与上次收尾 \`reviewed_sha\` 完全一致，无新增提交。`
+          `> 【强制全量重审】已按 \`--force\` 基于当前提交 \`${prData.headRefOid.slice(0, 8)}\` 开启全量复审，请按下方指引重审。`
         );
       }
+      appendSessionJsonl(sessionsPath, mapEntry);
     } else {
       // State A: Fresh review
       appendSessionJsonl(sessionsPath, {
@@ -1001,6 +1099,7 @@ export function runJrCli(argv, options = {}) {
 
     if (hasNote && currentRoundRows.length > 0) {
       // State B: Unclosed resume
+      const isDeltaRound = lastCloseIdx >= 0;
       if (subcmd === 'local') {
         const digCount = currentRoundRows.filter((r) => r.stage === 'dig').length;
         localActiveDigCount = digCount;
@@ -1017,16 +1116,19 @@ export function runJrCli(argv, options = {}) {
           reanchored: false
         });
         if (digCount > 0) {
+          promptFile = null;
           banners.push(
             `> 【续审提示】本轮已完成 ${digCount} 批 \`dig\` 记录：先读 \`${notePath}\` 恢复现状，已标 \`- [x]\` 的切片勿推翻重写，直接续接 \`jr dig ${reviewId}\` 或 \`jr close ${reviewId}\`。`
           );
         } else {
+          promptFile = isDeltaRound ? 'jr-map-delta.md' : 'jr-map.md';
           banners.push(
             `> 【续审提示】当前存在未结清建图记录：先读 \`${notePath}\` 恢复现状，补齐切片后运行 \`jr dig ${reviewId}\`。`
           );
         }
       } else {
         // `design` State B: also supports 50K / compaction calibration & anchor reset!
+        promptFile = isDeltaRound ? 'jr-design-delta.md' : 'jr-design.md';
         let anchorIdx = -1;
         for (let i = currentRoundRows.length - 1; i >= 0; i -= 1) {
           if (currentRoundRows[i].stage === 'probe' || currentRoundRows[i].reanchored === true) {
@@ -1118,7 +1220,7 @@ export function runJrCli(argv, options = {}) {
           : `\`jr dig ${reviewId}\``
         : `\`jr close ${reviewId}\``;
     const typeLabel =
-      subcmd === 'local' ? '本地有代码改动（`local`）' : '无代码方案设计（`design`）';
+      subcmd === 'local' ? '本地有代码改动（`local`）' : '方案与架构设计（`design`）';
     const metaLines = [
       '---',
       '## 当前评审环境',
@@ -1134,10 +1236,13 @@ export function runJrCli(argv, options = {}) {
       );
     }
 
-    const prefix = banners.length > 0 ? `${banners.join('\n\n')}\n\n` : '';
+    const bodyParts = [];
+    if (banners.length > 0) bodyParts.push(banners.join('\n\n'));
+    if (promptFile) bodyParts.push(readPrompt(promptFile));
+    bodyParts.push(metaLines.join('\n'));
     return {
       exitCode: 0,
-      stdout: `${prefix}${readPrompt(promptFile)}\n\n${metaLines.join('\n')}\n`,
+      stdout: `${bodyParts.join('\n\n')}\n`,
       stderr: ''
     };
   }
@@ -1181,7 +1286,7 @@ export function runJrCli(argv, options = {}) {
       return {
         exitCode: 1,
         stdout: '',
-        stderr: `"${reviewId}" 为无代码方案设计审查（两步流），无需运行 jr dig；中途恢复/校准请运行 \`jr design ${reviewId}\`，完成查证后请直接运行 \`jr close ${reviewId}\`。\n`
+        stderr: `"${reviewId}" 为方案与架构设计审查（两步流），无需运行 jr dig；中途恢复/校准请运行 \`jr design ${reviewId}\`，完成查证后请直接运行 \`jr close ${reviewId}\`。\n`
       };
     }
 

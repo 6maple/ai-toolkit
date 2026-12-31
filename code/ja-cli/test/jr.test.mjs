@@ -99,8 +99,10 @@ test('jr local and jr design never invoke gh and enforce fine-grained phase isol
 
   const designNotePath = path.join(cwd, '.ja', 'reviews', 'auth-flow', 'NOTE.md');
   assert.equal(fs.existsSync(designNotePath), true);
-  assert.match(fs.readFileSync(designNotePath, 'utf8'), /## 整体方案审视/);
-  assert.match(fs.readFileSync(designNotePath, 'utf8'), /## 替代形态与取舍记录/);
+  const designNoteText = fs.readFileSync(designNotePath, 'utf8');
+  assert.match(designNoteText, /## 整体方案审视/);
+  assert.match(designNoteText, /## 替代形态与取舍记录/);
+  assert.doesNotMatch(designNoteText, /- 状态：进行中/);
 
   // 2. Cross-type directory collision: `jr local auth-flow` must fail deterministically
   const collision = runJrCli(['local', 'auth-flow'], { cwd, env: {}, execGh: neverGh });
@@ -111,7 +113,7 @@ test('jr local and jr design never invoke gh and enforce fine-grained phase isol
   // 3. `jr dig` on `design` is cleanly rejected explaining 2-step flow
   const badDig = runJrCli(['dig', 'auth-flow'], { cwd, env: {}, execGh: neverGh });
   assert.equal(badDig.exitCode, 1);
-  assert.match(badDig.stderr, /无代码方案设计审查（两步流）/);
+  assert.match(badDig.stderr, /方案与架构设计审查（两步流）/);
 
   // 4. `jr close` on `design` works directly in 2 steps and discloses elimination gate & brief structure
   const dClose = runJrCli(['close', 'auth-flow'], { cwd, env: {}, execGh: neverGh });
@@ -125,6 +127,8 @@ test('jr local and jr design never invoke gh and enforce fine-grained phase isol
   assert.match(l1.stdout, /# 整体方案审视与全局切片建图/);
   assert.doesNotMatch(l1.stdout, /PR 评论草稿/);
   assert.doesNotMatch(l1.stdout, /本地自审收尾交付/);
+  const localNotePath = path.join(cwd, '.ja', 'reviews', 'auth-flow-code', 'NOTE.md');
+  assert.doesNotMatch(fs.readFileSync(localNotePath, 'utf8'), /- 状态：进行中/);
 
   // Premature `jr close` before `jr dig` is blocked deterministically via sessions.jsonl
   const earlyClose = runJrCli(['close', 'auth-flow-code'], { cwd, env: {}, execGh: neverGh });
@@ -266,7 +270,7 @@ test('gh error classification aborts immediately on no_repo_context, network tim
   assert.equal(authStatusCalled, false);
   assert.match(rNoRepo.stderr, /--repo <owner\/repo>/);
 
-  // Network error fails immediately without polling `auth status`
+  // Network error fails immediately with exitCode=2 without polling `auth status`
   const netExec = (args) => {
     if (args[0] === '--version') return { status: 0, stdout: 'gh 2.94.0', stderr: '' };
     if (args[0] === 'auth' && args[1] === 'status') {
@@ -276,11 +280,11 @@ test('gh error classification aborts immediately on no_repo_context, network tim
     return { status: 1, stdout: '', stderr: 'Post "https://api.github.com/graphql": dial tcp 127.0.0.1:7890: connectex: connection refused' };
   };
   const rNet = runJrCli(['pr', 'https://github.com/org/repo/pull/1'], { cwd, env: {}, execGh: netExec });
-  assert.equal(rNet.exitCode, 1);
+  assert.equal(rNet.exitCode, 2);
   assert.equal(authStatusCalled, false);
   assert.match(rNet.stderr, /网络连接或超时失败/);
 
-  // Explicit `--gh-user` failure does NOT silently switch to another account
+  // Explicit `--gh-user` failure returns exitCode=2 and does NOT silently switch to another account
   const explicitExec = (args) => {
     if (args[0] === '--version') return { status: 0, stdout: 'gh 2.94.0', stderr: '' };
     if (args[0] === 'auth' && args[1] === 'token') return { status: 0, stdout: 'tok_wrong\n', stderr: '' };
@@ -294,9 +298,22 @@ test('gh error classification aborts immediately on no_repo_context, network tim
     ['pr', 'https://github.com/org/repo/pull/1', '--gh-user', '6maple'],
     { cwd, env: {}, execGh: explicitExec }
   );
-  assert.equal(rExplicit.exitCode, 1);
+  assert.equal(rExplicit.exitCode, 2);
   assert.equal(authStatusCalled, false);
   assert.match(rExplicit.stderr, /去掉 --gh-user/);
+
+  // Missing `gh` CLI and exhausted accounts return exitCode=2 (hard external block)
+  const missingGhExec = () => ({ status: null, stdout: '', stderr: '', error: new Error('ENOENT') });
+  const rMissingGh = runJrCli(['pr', 'https://github.com/org/repo/pull/1'], { cwd, env: {}, execGh: missingGhExec });
+  assert.equal(rMissingGh.exitCode, 2);
+
+  const notFoundAllExec = (args) => {
+    if (args[0] === '--version') return { status: 0, stdout: 'gh 2.94.0', stderr: '' };
+    if (args[0] === 'auth' && args[1] === 'status') return { status: 0, stdout: '{"hosts":{}}', stderr: '' };
+    return { status: 1, stdout: '', stderr: 'GraphQL: Could not resolve to a PullRequest' };
+  };
+  const rNotFoundAll = runJrCli(['pr', 'https://github.com/org/repo/pull/999'], { cwd, env: {}, execGh: notFoundAllExec });
+  assert.equal(rNotFoundAll.exitCode, 2);
 });
 
 test('mid-review push auto-advances SHA when digCount===0, locks reviewed_sha=start_head_sha when digCount>0, and degrades gracefully on close network drop', () => {
@@ -524,5 +541,222 @@ test('jr pr inside live agent host env (session.host = claude/codex) never confu
     execGh
   });
   assert.equal(rDelta.exitCode, 0);
-  assert.match(rDelta.stdout, /# 增量复核：整体方案演进与增量切片建图/);
+  assert.match(rDelta.stdout, /【无新提交】/);
+});
+
+test('jr pr short-circuits unchanged head_sha without polluting sessions, preserves delta across State B resumes, suppresses map after dig, and supports --force', () => {
+  const cwd = makeTempDir();
+  let remoteSha = 'aaaaaaa111111111111111111111111111111111';
+  const prUrl = 'https://github.com/org/repo/pull/55';
+  const reviewId = 'org-repo-pr-55';
+  const sessionsPath = path.join(cwd, '.ja', 'reviews', reviewId, 'sessions.jsonl');
+
+  const execGh = (args) => {
+    if (args[0] === '--version') return { status: 0, stdout: 'gh 2.94.0', stderr: '' };
+    return {
+      status: 0,
+      stdout: makeFakePrJson({ url: prUrl, number: 55, headRefOid: remoteSha }),
+      stderr: ''
+    };
+  };
+
+  // Round 1: map -> dig -> close at SHA A
+  assert.equal(runJrCli(['pr', prUrl], { cwd, env: {}, execGh }).exitCode, 0);
+  assert.equal(runJrCli(['dig', reviewId], { cwd, env: {}, execGh }).exitCode, 0);
+  assert.equal(runJrCli(['close', reviewId], { cwd, env: {}, execGh }).exitCode, 0);
+  const rowsAfterClose = fs.readFileSync(sessionsPath, 'utf8').trim().split('\n');
+  assert.equal(rowsAfterClose.length, 3);
+
+  // Re-running `jr pr` with unchanged SHA A must NOT append to sessions.jsonl or emit delta prompt
+  const noChange = runJrCli(['pr', prUrl], { cwd, env: {}, execGh });
+  assert.equal(noChange.exitCode, 0);
+  assert.match(noChange.stdout, /【无新提交】/);
+  assert.match(noChange.stdout, /--force/);
+  assert.doesNotMatch(noChange.stdout, /# 增量复核/);
+  assert.equal(fs.readFileSync(sessionsPath, 'utf8').trim().split('\n').length, 3);
+
+  // Remote pushes SHA B -> cleanly enters State C delta comparing against SHA A!
+  remoteSha = 'bbbbbbb222222222222222222222222222222222';
+  const deltaStart = runJrCli(['pr', prUrl], { cwd, env: {}, execGh });
+  assert.equal(deltaStart.exitCode, 0);
+  assert.match(deltaStart.stdout, /# 增量复核：整体方案演进与增量切片建图/);
+  assert.match(deltaStart.stdout, /上次已审 SHA：`aaaaaaa111111111111111111111111111111111`/);
+
+  // Before `dig`, remote pushes SHA C -> State B auto-advances SHA AND keeps delta prompt + previous SHA!
+  remoteSha = 'ccccccc333333333333333333333333333333333';
+  const deltaAdvance = runJrCli(['pr', prUrl], { cwd, env: {}, execGh });
+  assert.equal(deltaAdvance.exitCode, 0);
+  assert.match(deltaAdvance.stdout, /【基准自动更新】/);
+  assert.match(deltaAdvance.stdout, /# 增量复核：整体方案演进与增量切片建图/);
+  assert.match(deltaAdvance.stdout, /上次已审 SHA：`aaaaaaa111111111111111111111111111111111`/);
+
+  // Unclosed resume before `dig` at same SHA C STILL keeps delta prompt!
+  const deltaResumePreDig = runJrCli(['pr', prUrl], { cwd, env: {}, execGh });
+  assert.equal(deltaResumePreDig.exitCode, 0);
+  assert.match(deltaResumePreDig.stdout, /# 增量复核：整体方案演进与增量切片建图/);
+
+  // Enter `dig`, then:
+  // 1) resuming `jr pr` at same SHA C must NOT dump `jr-map*.md`
+  // 2) passing `--force` when `digCount > 0` returns exitCode=1 guiding to close first
+  assert.equal(runJrCli(['dig', reviewId], { cwd, env: {}, execGh }).exitCode, 0);
+  const resumePostDig = runJrCli(['pr', prUrl], { cwd, env: {}, execGh });
+  assert.equal(resumePostDig.exitCode, 0);
+  assert.match(resumePostDig.stdout, /【续审提示】本轮已完成 1 批 `dig` 记录/);
+  assert.doesNotMatch(resumePostDig.stdout, /# 整体方案审视与全局切片建图/);
+  assert.doesNotMatch(resumePostDig.stdout, /# 增量复核/);
+
+  const forceMidDig = runJrCli(['pr', prUrl, '--force'], { cwd, env: {}, execGh });
+  assert.equal(forceMidDig.exitCode, 1);
+  assert.match(forceMidDig.stderr, /jr close org-repo-pr-55/);
+
+  // Close Round 2 at SHA C, then test `--force` full re-review on unchanged SHA C
+  assert.equal(runJrCli(['close', reviewId], { cwd, env: {}, execGh }).exitCode, 0);
+  assert.equal(runJrCli(['pr', prUrl, '--force=true'], { cwd, env: {}, execGh }).exitCode, 1);
+  assert.equal(runJrCli(['pr', '--force'], { cwd, env: {}, execGh }).exitCode, 1);
+
+  const forced = runJrCli(['pr', prUrl, '--force'], { cwd, env: {}, execGh });
+  assert.equal(forced.exitCode, 0);
+  assert.match(forced.stdout, /【强制全量重审】/);
+  assert.match(forced.stdout, /# 整体方案审视与全局切片建图/);
+
+  // Resuming forced full round before `dig` stays on full `jr-map.md` (does NOT revert to delta)
+  const forcedResume = runJrCli(['pr', prUrl], { cwd, env: {}, execGh });
+  assert.equal(forcedResume.exitCode, 0);
+  assert.match(forcedResume.stdout, /# 整体方案审视与全局切片建图/);
+  assert.doesNotMatch(forcedResume.stdout, /# 增量复核/);
+
+  // Close Round 3, push SHA D -> start delta -> upgrade to full via `--force` during State B (`digCount === 0`)
+  assert.equal(runJrCli(['dig', reviewId], { cwd, env: {}, execGh }).exitCode, 0);
+  assert.equal(runJrCli(['close', reviewId], { cwd, env: {}, execGh }).exitCode, 0);
+  remoteSha = 'ddddddd444444444444444444444444444444444';
+  const deltaStartD = runJrCli(['pr', prUrl], { cwd, env: {}, execGh });
+  assert.equal(deltaStartD.exitCode, 0);
+  assert.match(deltaStartD.stdout, /# 增量复核：整体方案演进与增量切片建图/);
+
+  const upgradeFullStateB = runJrCli(['pr', prUrl, '--force'], { cwd, env: {}, execGh });
+  assert.equal(upgradeFullStateB.exitCode, 0);
+  assert.match(upgradeFullStateB.stdout, /【强制全量重审】/);
+  assert.match(upgradeFullStateB.stdout, /# 整体方案审视与全局切片建图/);
+  assert.doesNotMatch(upgradeFullStateB.stdout, /# 增量复核/);
+
+  const upgradeFullResume = runJrCli(['pr', prUrl], { cwd, env: {}, execGh });
+  assert.equal(upgradeFullResume.exitCode, 0);
+  assert.match(upgradeFullResume.stdout, /# 整体方案审视与全局切片建图/);
+  assert.doesNotMatch(upgradeFullResume.stdout, /# 增量复核/);
+});
+
+test('jr local and jr design preserve delta template on State B resume and suppress jr-map after dig', () => {
+  const cwd = makeTempDir();
+  const neverGh = () => {
+    throw new Error('gh must never be called');
+  };
+
+  // `local`: close Round 1 -> start Round 2 delta -> resume before dig keeps delta -> resume after dig hides map
+  assert.equal(runJrCli(['local', 'feat-x'], { cwd, env: {}, execGh: neverGh }).exitCode, 0);
+  assert.equal(runJrCli(['dig', 'feat-x'], { cwd, env: {}, execGh: neverGh }).exitCode, 0);
+  assert.equal(runJrCli(['close', 'feat-x'], { cwd, env: {}, execGh: neverGh }).exitCode, 0);
+
+  const lDelta1 = runJrCli(['local', 'feat-x'], { cwd, env: {}, execGh: neverGh });
+  assert.equal(lDelta1.exitCode, 0);
+  assert.match(lDelta1.stdout, /# 增量复核：整体方案演进与增量切片建图/);
+
+  const lDeltaResume = runJrCli(['local', 'feat-x'], { cwd, env: {}, execGh: neverGh });
+  assert.equal(lDeltaResume.exitCode, 0);
+  assert.match(lDeltaResume.stdout, /# 增量复核：整体方案演进与增量切片建图/);
+
+  assert.equal(runJrCli(['dig', 'feat-x'], { cwd, env: {}, execGh: neverGh }).exitCode, 0);
+  const lPostDigResume = runJrCli(['local', 'feat-x'], { cwd, env: {}, execGh: neverGh });
+  assert.equal(lPostDigResume.exitCode, 0);
+  assert.match(lPostDigResume.stdout, /【续审提示】本轮已完成 1 批 `dig` 记录/);
+  assert.doesNotMatch(lPostDigResume.stdout, /# 整体方案审视与全局切片建图/);
+  assert.doesNotMatch(lPostDigResume.stdout, /# 增量复核/);
+
+  // `design`: close Round 1 -> start Round 2 delta -> State B resume preserves `jr-design-delta.md`
+  assert.equal(runJrCli(['design', 'arch-y'], { cwd, env: {}, execGh: neverGh }).exitCode, 0);
+  assert.equal(runJrCli(['close', 'arch-y'], { cwd, env: {}, execGh: neverGh }).exitCode, 0);
+
+  const dDelta1 = runJrCli(['design', 'arch-y'], { cwd, env: {}, execGh: neverGh });
+  assert.equal(dDelta1.exitCode, 0);
+  assert.match(dDelta1.stdout, /# 设计方案修订复审/);
+
+  const dDeltaResume = runJrCli(['design', 'arch-y'], { cwd, env: {}, execGh: neverGh });
+  assert.equal(dDeltaResume.exitCode, 0);
+  assert.match(dDeltaResume.stdout, /# 设计方案修订复审/);
+  assert.doesNotMatch(dDeltaResume.stdout, /# 设计方案实证与挑战/);
+});
+
+test('Antigravity PLANNER_RESPONSE token extraction avoids 100 KB byte false positives and fallback round progress caps at 3/3', () => {
+  const cwd = makeTempDir();
+  const fakeHome = makeTempDir();
+  const agyId = 'agy-conv-1234';
+  const logsDir = path.join(
+    fakeHome,
+    '.gemini',
+    'antigravity',
+    'brain',
+    agyId,
+    '.system_generated',
+    'logs'
+  );
+  fs.mkdirSync(logsDir, { recursive: true });
+  const transcriptPath = path.join(logsDir, 'transcript.jsonl');
+  const mkPlannerLine = (step, inputTokens, cacheReadTokens) =>
+    JSON.stringify({
+      step_index: step,
+      source: 'MODEL',
+      type: 'PLANNER_RESPONSE',
+      status: 'DONE',
+      input_tokens: inputTokens,
+      cache_read_tokens: cacheReadTokens,
+      output_tokens: 500
+    });
+
+  const env = { ANTIGRAVITY_CONVERSATION_ID: agyId };
+  const t0 = new Date('2026-12-31T08:00:00.000Z');
+
+  // Start at 20k tokens
+  fs.writeFileSync(transcriptPath, `${mkPlannerLine(1, 20_000, 0)}\n`, 'utf8');
+  assert.equal(runJrCli(['local', 'agy-review'], { cwd, homedir: fakeHome, env, now: t0 }).exitCode, 0);
+
+  // First dig anchors at 30k tokens (10k uncached + 20k cached)
+  fs.appendFileSync(transcriptPath, `${mkPlannerLine(2, 10_000, 20_000)}\n`, 'utf8');
+  assert.equal(runJrCli(['dig', 'agy-review'], { cwd, homedir: fakeHome, env, now: t0 }).exitCode, 0);
+
+  // Pad file by >150 KB with tool output WITHOUT growing tokens (delta===0):
+  // must NOT trigger byte reanchor and must NOT misreport `+0k / 50k` or `+KB`
+  fs.appendFileSync(
+    transcriptPath,
+    `${JSON.stringify({ step_index: 3, type: 'GENERIC', content: 'x'.repeat(160 * 1024) })}\n`,
+    'utf8'
+  );
+  const d2 = runJrCli(['dig', 'agy-review'], { cwd, homedir: fakeHome, env, now: t0 });
+  assert.equal(d2.exitCode, 0);
+  assert.doesNotMatch(d2.stdout, /【中程召回/);
+  assert.doesNotMatch(d2.stdout, /\+0k \/ 50k tokens/);
+  assert.doesNotMatch(d2.stdout, /\/ 100 KB/);
+  assert.match(d2.stdout, /第 2\/3 轮/);
+
+  // 3rd dig still zero token growth -> 第 3/3 轮 (no reanchor yet)
+  const d3 = runJrCli(['dig', 'agy-review'], { cwd, homedir: fakeHome, env, now: t0 });
+  assert.equal(d3.exitCode, 0);
+  assert.doesNotMatch(d3.stdout, /【中程召回/);
+  assert.match(d3.stdout, /第 3\/3 轮/);
+
+  // 4th dig triggers 3-round fallback and caps display at `第 3/3 轮` (never `第 4/3 轮`)
+  const d4 = runJrCli(['dig', 'agy-review'], { cwd, homedir: fakeHome, env, now: t0 });
+  assert.equal(d4.exitCode, 0);
+  assert.match(d4.stdout, /【中程召回：距上次核心引导已连续 3 轮/);
+  assert.match(d4.stdout, /第 3\/3 轮/);
+  assert.doesNotMatch(d4.stdout, /第 4\/3 轮/);
+
+  // After reset anchor at 30k, grow real Antigravity tokens by +55k (20k + 65k = 85k) -> triggers token reanchor!
+  fs.appendFileSync(transcriptPath, `${mkPlannerLine(4, 20_000, 65_000)}\n`, 'utf8');
+  const d5 = runJrCli(['dig', 'agy-review'], {
+    cwd,
+    homedir: fakeHome,
+    env,
+    now: new Date(t0.getTime() + 120_000)
+  });
+  assert.equal(d5.exitCode, 0);
+  assert.match(d5.stdout, /【中程召回：会话上下文已增长 55k tokens/);
 });
