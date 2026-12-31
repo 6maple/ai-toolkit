@@ -10,6 +10,7 @@ import {
   Save,
   Search,
   Star,
+  Terminal,
   Trash2,
   Upload,
   X,
@@ -29,10 +30,33 @@ import {
   getGroupItems,
   parseImportedConfig,
 } from '@/lib/defaults';
+import {
+  DEFAULT_SKILL_LOAD_TEMPLATE,
+  renderLocalSkillTemplate,
+} from '@/lib/slash';
 import { loadConfig, saveConfig, subscribeConfigChanges } from '@/lib/storage';
-import type { ActionType, ExtensionConfig, ShortcutGroup, ShortcutItem } from '@/lib/types';
+import type {
+  ActionType,
+  ExtensionConfig,
+  LocalSkill,
+  ShortcutGroup,
+  ShortcutItem,
+} from '@/lib/types';
 
 const ACTION_TYPES: ActionType[] = ['copy', 'append', 'template', 'pre-send'];
+
+const PREVIEW_SKILL: LocalSkill = {
+  name: 'demo-skill',
+  description: '示例本地 Skill 说明',
+  path: '~/.agents/skills/demo-skill/SKILL.md',
+};
+
+const SKILL_TEMPLATE_VARS: ReadonlyArray<{ token: string; hint: string }> = [
+  { token: '{{path}}', hint: 'SKILL.md 完整路径' },
+  { token: '{{name}}', hint: 'Skill 名称' },
+  { token: '{{description}}', hint: 'Skill 描述' },
+  { token: '{{cursor}}', hint: '插入后光标位置' },
+];
 
 interface ItemDraft {
   id: string;
@@ -84,6 +108,9 @@ export function OptionsApp() {
   const [itemDraft, setItemDraft] = useState<ItemDraft | null>(null);
   const [selectedGroupId, setSelectedGroupId] = useState<string>('');
   const [groupNameDraft, setGroupNameDraft] = useState<string>('');
+  const [skillTemplateDraft, setSkillTemplateDraft] = useState<string>(
+    DEFAULT_SKILL_LOAD_TEMPLATE,
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<ActionType | 'all'>('all');
   const [confirmDeleteItemId, setConfirmDeleteItemId] = useState<string | null>(null);
@@ -92,6 +119,7 @@ export function OptionsApp() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const itemNameInputRef = useRef<HTMLInputElement>(null);
   const groupNameInputRef = useRef<HTMLInputElement>(null);
+  const skillTemplateRef = useRef<HTMLTextAreaElement>(null);
 
   const showToast = (text: string, kind: 'ok' | 'err' = 'ok') => {
     setToast({ kind, text });
@@ -112,6 +140,7 @@ export function OptionsApp() {
         initial.groups.find((g) => g.id === initial.defaultGroupId) ??
         initial.groups[0];
       setGroupNameDraft(defaultGroup?.name ?? '');
+      setSkillTemplateDraft(initial.skillLoadTemplate);
       setLoaded(true);
     });
 
@@ -409,9 +438,59 @@ export function OptionsApp() {
         saved.groups[0]!;
       setSelectedGroupId(defGroup.id);
       setGroupNameDraft(defGroup.name);
+      setSkillTemplateDraft(saved.skillLoadTemplate);
       showToast(
         `已导入 ${saved.items.length} 个快捷项、${saved.groups.length} 个分组`,
       );
+    }
+  };
+
+  const skillTemplateDirty = skillTemplateDraft !== config.skillLoadTemplate;
+  const skillTemplatePreview = useMemo(
+    () => renderLocalSkillTemplate(PREVIEW_SKILL, skillTemplateDraft),
+    [skillTemplateDraft],
+  );
+
+  const handleInsertSkillTemplateVar = (token: string) => {
+    const el = skillTemplateRef.current;
+    if (!el) {
+      setSkillTemplateDraft((prev) => `${prev}${token}`);
+      return;
+    }
+    const start = el.selectionStart ?? skillTemplateDraft.length;
+    const end = el.selectionEnd ?? skillTemplateDraft.length;
+    const next = `${skillTemplateDraft.slice(0, start)}${token}${skillTemplateDraft.slice(end)}`;
+    setSkillTemplateDraft(next);
+    const nextCaret = start + token.length;
+    window.requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(nextCaret, nextCaret);
+    });
+  };
+
+  const handleSaveSkillTemplate = async () => {
+    if (skillTemplateDraft.length === 0) {
+      showToast('模板不能为空', 'err');
+      return;
+    }
+    const saved = await persist({
+      ...config,
+      skillLoadTemplate: skillTemplateDraft,
+    });
+    if (saved) {
+      setSkillTemplateDraft(saved.skillLoadTemplate);
+      showToast('已保存斜杠 Skill 模板');
+    }
+  };
+
+  const handleResetSkillTemplate = async () => {
+    const saved = await persist({
+      ...config,
+      skillLoadTemplate: DEFAULT_SKILL_LOAD_TEMPLATE,
+    });
+    if (saved) {
+      setSkillTemplateDraft(saved.skillLoadTemplate);
+      showToast('已恢复默认斜杠 Skill 模板');
     }
   };
 
@@ -495,6 +574,10 @@ export function OptionsApp() {
           <TabsTrigger value="groups">
             <FolderKanban className="size-3.5" />
             分组编排 ({config.groups.length})
+          </TabsTrigger>
+          <TabsTrigger value="slash">
+            <Terminal className="size-3.5" />
+            增强输入
           </TabsTrigger>
         </TabsList>
 
@@ -1100,6 +1183,80 @@ export function OptionsApp() {
                   </div>
                 )}
               </div>
+            </div>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="slash">
+          <div className="rounded-xl border border-border bg-card p-5">
+            <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-foreground">
+                  斜杠（/）装载本地 Skill 模板
+                </h2>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  在增强输入框中输入 <code className="rounded bg-muted px-1 py-0.5">/</code>{' '}
+                  并选中本地 Skill 后，会按下方模板插入文本（保留末尾空格与换行）。
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={skillTemplateDraft === DEFAULT_SKILL_LOAD_TEMPLATE}
+                  onClick={() => void handleResetSkillTemplate()}
+                >
+                  <RotateCcw className="size-3.5" />
+                  恢复默认
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={!skillTemplateDirty || skillTemplateDraft.length === 0}
+                  onClick={() => void handleSaveSkillTemplate()}
+                >
+                  <Save className="size-3.5" />
+                  保存模板
+                </Button>
+              </div>
+            </div>
+
+            <div className="mb-3 flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-muted-foreground">点击插入变量：</span>
+              {SKILL_TEMPLATE_VARS.map((v) => (
+                <button
+                  key={v.token}
+                  type="button"
+                  onClick={() => handleInsertSkillTemplateVar(v.token)}
+                  title={v.hint}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-muted/50 px-2 py-0.5 font-mono text-xs text-foreground transition-colors hover:border-primary hover:bg-secondary"
+                >
+                  <span>{v.token}</span>
+                  <span className="font-sans text-[11px] text-muted-foreground">
+                    {v.hint}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            <Textarea
+              ref={skillTemplateRef}
+              rows={4}
+              value={skillTemplateDraft}
+              onChange={(e) => setSkillTemplateDraft(e.target.value)}
+              placeholder={DEFAULT_SKILL_LOAD_TEMPLATE}
+              className="font-mono text-xs"
+            />
+
+            <div className="mt-4 rounded-lg border border-border bg-muted/30 p-3">
+              <div className="mb-1.5 flex items-center justify-between text-xs text-muted-foreground">
+                <span>效果预览（示例 Skill：demo-skill）</span>
+                <span>光标位置：第 {skillTemplatePreview.caretOffset} 字符</span>
+              </div>
+              <pre className="whitespace-pre-wrap break-all font-mono text-xs text-foreground">
+                {skillTemplatePreview.text.slice(0, skillTemplatePreview.caretOffset)}
+                <span className="inline-block h-3.5 w-0.5 align-middle bg-primary" />
+                {skillTemplatePreview.text.slice(skillTemplatePreview.caretOffset)}
+              </pre>
             </div>
           </div>
         </TabsContent>

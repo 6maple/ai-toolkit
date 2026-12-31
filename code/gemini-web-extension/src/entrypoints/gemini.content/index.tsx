@@ -18,7 +18,10 @@ import {
   detectGeminiTheme,
   findBarMountAnchor,
   findPromptEditor,
+  findPromptEditorRaw,
+  findRichTextareaHost,
   findSendButton,
+  forwardFilesToGemini,
   hasEditorAttachments,
   isAutocompleteMenuOpen,
   isSendButtonDisabled,
@@ -26,6 +29,7 @@ import {
   prependTextToEditor,
   readEditorText,
   replaceEditorText,
+  setRichTextareaHidden,
   syncHostWidthWithAnchor,
   waitForSendReadyAndClick,
   type GeminiTheme,
@@ -33,16 +37,22 @@ import {
 import {
   loadConfig,
   loadConversationState,
+  loadOverlayEnabled,
   saveConversationState,
+  saveOverlayEnabled,
   subscribeConfigChanges,
+  subscribeOverlayEnabledChanges,
 } from '@/lib/storage';
 import type {
   ExtensionConfig,
+  LocalSkill,
+  LocalSkillsResponse,
   PreSendShortcutItem,
   RuntimeMessage,
   ShortcutItem,
 } from '@/lib/types';
 import '@/styles/content.css';
+import { OverlayComposer } from './OverlayComposer';
 import { PromptBar } from './PromptBar';
 
 export default defineContentScript({
@@ -60,7 +70,6 @@ export default defineContentScript({
     let pendingBind: PendingBindState | null = null;
     let theme: GeminiTheme = 'light';
 
-    // One-shot bypass flag to prevent re-entry loop when we re-trigger Send
     let bypassNextSend = false;
     let pendingPreSendInFlight = false;
 
@@ -68,6 +77,28 @@ export default defineContentScript({
     let mountedUi: Awaited<ReturnType<typeof createShadowRootUi>> | null = null;
     let mountedHost: HTMLElement | null = null;
     let isMounting = false;
+
+    let overlayEnabled = false;
+    let overlayText = '';
+    let overlayCaretHint: number | null = null;
+    let overlayFocusSeq = 0;
+    let overlaySending = false;
+    let overlayHasAttachments = false;
+    let lastSentText = '';
+    const sessionDrafts = new Map<string, string>();
+    let localSkills: LocalSkill[] = [];
+    let localSkillsError: string | null = null;
+    let lastSkillsFetchAt = 0;
+    let skillsFetchInFlight = false;
+
+    let overlayReactRoot: Root | null = null;
+    let overlayMountedUi: Awaited<ReturnType<typeof createShadowRootUi>> | null = null;
+    let overlayMountedHost: HTMLElement | null = null;
+    let overlayHiddenRichTextarea: HTMLElement | null = null;
+    let isOverlayMounting = false;
+
+    const getDraftKey = (loc: ParsedGeminiLocation): string =>
+      `${loc.accountPrefix}:${loc.kind}:${loc.key ?? 'new'}`;
 
     const persistCurrentConversation = async () => {
       if (currentLocation.kind !== 'conversation' || !currentLocation.key) return;
@@ -81,6 +112,12 @@ export default defineContentScript({
       prevLoc: ParsedGeminiLocation,
       nextLoc: ParsedGeminiLocation,
     ) => {
+      if (overlayEnabled) {
+        sessionDrafts.set(getDraftKey(prevLoc), overlayText);
+        overlayText = sessionDrafts.get(getDraftKey(nextLoc)) ?? '';
+        overlayCaretHint = overlayText.length;
+      }
+
       if (nextLoc.kind === 'conversation' && nextLoc.key) {
         const existing = await loadConversationState(nextLoc.key).catch(() => null);
         const commitPending = shouldCommitPendingBind({
@@ -105,12 +142,12 @@ export default defineContentScript({
           sparseToggles = {};
         }
       } else {
-        // Navigated to a fresh /app or /gem/<gid> page
         pendingBind = null;
         activeGroupId = config.defaultGroupId;
         sparseToggles = {};
       }
       renderBar();
+      renderOverlay();
     };
 
     const getEnabledPreSendItems = (): PreSendShortcutItem[] => {
@@ -122,6 +159,68 @@ export default defineContentScript({
       );
     };
 
+    const handleOverlayChange = (nextValue: string) => {
+      overlayText = nextValue;
+      overlayCaretHint = null;
+      sessionDrafts.set(getDraftKey(currentLocation), nextValue);
+      renderOverlay();
+    };
+
+    const handleOverlaySubmit = () => {
+      if (overlaySending) return;
+      const sendBtn = findSendButton();
+      if (isStopGeneratingButton(sendBtn)) return;
+
+      const editor = findPromptEditorRaw();
+      if (!editor) return;
+
+      const hasFiles = hasEditorAttachments();
+      if (overlayText.trim().length === 0 && !hasFiles) return;
+
+      markPendingBindIfNewChat();
+
+      const enabledItems = getEnabledPreSendItems();
+      const plan =
+        enabledItems.length > 0
+          ? buildPreSendPlan(overlayText, enabledItems)
+          : null;
+      const finalText = plan?.changed ? plan.nextText : overlayText;
+
+      overlaySending = true;
+      pendingPreSendInFlight = true;
+      renderOverlay();
+
+      if (finalText.length > 0) {
+        replaceEditorText(editor, finalText);
+      }
+
+      const submittedRaw = overlayText;
+      waitForSendReadyAndClick(
+        () => {
+          bypassNextSend = true;
+          pendingPreSendInFlight = false;
+          overlaySending = false;
+          if (submittedRaw.trim().length > 0) {
+            lastSentText = submittedRaw;
+          }
+          overlayText = '';
+          sessionDrafts.delete(getDraftKey(currentLocation));
+          overlayCaretHint = 0;
+          overlayFocusSeq += 1;
+          renderOverlay();
+        },
+        {
+          minDelayMs: 0,
+          timeoutMs: 450,
+          onAbort: () => {
+            pendingPreSendInFlight = false;
+            overlaySending = false;
+            renderOverlay();
+          },
+        },
+      );
+    };
+
     const handleExecuteItem = async (item: ShortcutItem): Promise<boolean> => {
       if (item.type === 'copy') {
         try {
@@ -130,6 +229,31 @@ export default defineContentScript({
         } catch {
           return false;
         }
+      }
+
+      if (overlayEnabled && overlayReactRoot) {
+        if (item.type === 'append') {
+          const { textToAppend } = applyAppend(overlayText, item.content);
+          if (!textToAppend) return true;
+          overlayText = `${overlayText}${textToAppend}`;
+          overlayCaretHint = overlayText.length;
+          overlayFocusSeq += 1;
+          sessionDrafts.set(getDraftKey(currentLocation), overlayText);
+          renderOverlay();
+          return true;
+        }
+
+        if (item.type === 'template') {
+          const result = applyTemplate(overlayText, item.content);
+          overlayText = result.nextText;
+          overlayCaretHint = overlayText.length;
+          overlayFocusSeq += 1;
+          sessionDrafts.set(getDraftKey(currentLocation), overlayText);
+          renderOverlay();
+          return true;
+        }
+
+        return false;
       }
 
       const editor = findPromptEditor();
@@ -150,11 +274,11 @@ export default defineContentScript({
 
       return false;
     };
-
     const handleSelectGroup = (nextGroupId: string) => {
       activeGroupId = resolveActiveGroup(config, nextGroupId).id;
       void persistCurrentConversation();
       renderBar();
+      renderOverlay();
     };
 
     const handleTogglePreSend = (itemId: string, nextEnabled: boolean) => {
@@ -167,8 +291,13 @@ export default defineContentScript({
     };
 
     const handleOpenSettings = () => {
+      if (ctx.isInvalid) return;
       const msg: RuntimeMessage = { type: 'OPEN_OPTIONS' };
-      void browser.runtime.sendMessage(msg).catch(() => {});
+      try {
+        void browser.runtime.sendMessage(msg).catch(() => {});
+      } catch {
+        // Ignore invalidated extension context
+      }
     };
 
     const renderBar = () => {
@@ -179,6 +308,8 @@ export default defineContentScript({
           activeGroupId={activeGroupId}
           sparseToggles={sparseToggles}
           theme={theme}
+          overlayEnabled={overlayEnabled}
+          onToggleOverlay={() => void setOverlayMode(!overlayEnabled, true)}
           onSelectGroup={handleSelectGroup}
           onExecuteItem={handleExecuteItem}
           onTogglePreSend={handleTogglePreSend}
@@ -187,14 +318,186 @@ export default defineContentScript({
       );
     };
 
+    const refreshLocalSkills = async (force: boolean = false) => {
+      if (ctx.isInvalid || skillsFetchInFlight) return;
+      const now = Date.now();
+      if (!force && now - lastSkillsFetchAt < 1500 && localSkills.length > 0) {
+        return;
+      }
+      skillsFetchInFlight = true;
+      try {
+        const msg: RuntimeMessage = { type: 'FETCH_LOCAL_SKILLS' };
+        const res = (await browser.runtime.sendMessage(msg)) as
+          | LocalSkillsResponse
+          | undefined;
+        if (ctx.isInvalid) return;
+        lastSkillsFetchAt = Date.now();
+        if (res && res.ok) {
+          localSkills = res.skills;
+          localSkillsError = null;
+        } else {
+          localSkillsError = res?.error ?? 'Unavailable';
+        }
+        renderOverlay();
+      } catch (err) {
+        if (!ctx.isInvalid) {
+          localSkillsError = err instanceof Error ? err.message : 'Unavailable';
+          renderOverlay();
+        }
+      } finally {
+        skillsFetchInFlight = false;
+      }
+    };
+    const renderOverlay = () => {
+      if (!overlayReactRoot) return;
+      overlayReactRoot.render(
+        <OverlayComposer
+          theme={theme}
+          localSkills={localSkills}
+          localSkillsError={localSkillsError}
+          skillLoadTemplate={config.skillLoadTemplate}
+          value={overlayText}
+          caretHint={overlayCaretHint}
+          focusSeq={overlayFocusSeq}
+          lastSentText={lastSentText}
+          isSending={overlaySending}
+          hasAttachments={overlayHasAttachments}
+          onChange={handleOverlayChange}
+          onSubmit={handleOverlaySubmit}
+          onForwardFiles={(files) => forwardFilesToGemini(files)}
+          onRefreshSkills={() => void refreshLocalSkills(false)}
+        />,
+      );
+    };
+
+    const unmountOverlay = (syncBackToNative: boolean) => {
+      if (overlayMountedUi) {
+        overlayMountedUi.remove();
+        overlayMountedUi = null;
+        overlayMountedHost = null;
+        overlayReactRoot = null;
+      }
+      for (const stale of document.querySelectorAll('gemini-overlay-composer')) {
+        stale.remove();
+      }
+      if (overlayHiddenRichTextarea) {
+        setRichTextareaHidden(overlayHiddenRichTextarea, false);
+        overlayHiddenRichTextarea = null;
+      }
+      if (syncBackToNative) {
+        const editor = findPromptEditorRaw();
+        if (editor) {
+          if (overlayText.length > 0) {
+            replaceEditorText(editor, overlayText);
+          } else {
+            editor.focus();
+          }
+        }
+      }
+    };
+
+    const ensureOverlayMounted = async (seedFromNative: boolean) => {
+      if (ctx.isInvalid || !overlayEnabled || isOverlayMounting) return;
+
+      const richHost = findRichTextareaHost();
+      if (!richHost) return;
+
+      if (
+        overlayMountedHost &&
+        document.contains(overlayMountedHost) &&
+        overlayMountedHost.parentElement === richHost.parentElement
+      ) {
+        if (overlayHiddenRichTextarea && overlayHiddenRichTextarea !== richHost) {
+          setRichTextareaHidden(overlayHiddenRichTextarea, false);
+        }
+        setRichTextareaHidden(richHost, true);
+        overlayHiddenRichTextarea = richHost;
+        for (const el of document.querySelectorAll('gemini-overlay-composer')) {
+          if (el !== overlayMountedHost) el.remove();
+        }
+        return;
+      }
+
+      isOverlayMounting = true;
+      try {
+        unmountOverlay(false);
+
+        if (seedFromNative) {
+          const nativeEditor = findPromptEditorRaw();
+          const nativeText = nativeEditor ? readEditorText(nativeEditor) : '';
+          if (nativeText.length > 0) {
+            overlayText = nativeText;
+            sessionDrafts.set(getDraftKey(currentLocation), nativeText);
+          }
+        }
+
+        overlayHasAttachments = hasEditorAttachments();
+        setRichTextareaHidden(richHost, true);
+        overlayHiddenRichTextarea = richHost;
+
+        const ui = await createShadowRootUi(ctx, {
+          name: 'gemini-overlay-composer',
+          position: 'inline',
+          anchor: () => findRichTextareaHost() ?? richHost,
+          append: 'after',
+          mode: 'open',
+          onMount(container, _shadow, shadowHost) {
+            overlayMountedHost = shadowHost;
+            const mountNode = document.createElement('div');
+            container.append(mountNode);
+            overlayReactRoot = createRoot(mountNode);
+            overlayCaretHint = overlayText.length;
+            overlayFocusSeq += 1;
+            renderOverlay();
+            void refreshLocalSkills(true);
+            return overlayReactRoot;
+          },
+          onRemove(root) {
+            root?.unmount();
+            overlayReactRoot = null;
+            overlayMountedHost = null;
+          },
+        });
+
+        if (ctx.isInvalid) return;
+        overlayMountedUi = ui;
+        ui.mount();
+        const latestRichHost = findRichTextareaHost();
+        if (latestRichHost && latestRichHost !== overlayHiddenRichTextarea) {
+          if (overlayHiddenRichTextarea) {
+            setRichTextareaHidden(overlayHiddenRichTextarea, false);
+          }
+          setRichTextareaHidden(latestRichHost, true);
+          overlayHiddenRichTextarea = latestRichHost;
+        }
+      } catch {
+        if (!ctx.isInvalid) throw new Error('Failed to mount overlay composer');
+      } finally {
+        isOverlayMounting = false;
+      }
+    };
+
+    const setOverlayMode = async (nextEnabled: boolean, persist: boolean) => {
+      if (ctx.isInvalid || nextEnabled === overlayEnabled) return;
+      overlayEnabled = nextEnabled;
+      renderBar();
+      if (persist) {
+        void saveOverlayEnabled(nextEnabled).catch(() => {});
+      }
+      if (nextEnabled) {
+        await ensureOverlayMounted(true);
+      } else {
+        unmountOverlay(true);
+      }
+    };
+
     const ensureMounted = async () => {
-      if (isMounting) return;
+      if (ctx.isInvalid || isMounting) return;
 
       const anchor = findBarMountAnchor();
       if (!anchor) return;
 
       if (mountedHost && document.contains(mountedHost)) {
-        // Keep host width aligned if layout resized, and remove any stray duplicates
         syncHostWidthWithAnchor(mountedHost, anchor);
         for (const el of document.querySelectorAll('gemini-prompt-bar')) {
           if (el !== mountedHost) el.remove();
@@ -236,15 +539,16 @@ export default defineContentScript({
           },
         });
 
+        if (ctx.isInvalid) return;
         mountedUi = ui;
         ui.mount();
+      } catch {
+        if (!ctx.isInvalid) throw new Error('Failed to mount prompt bar');
       } finally {
         isMounting = false;
       }
     };
 
-    // Intercept Send click / Enter in capture phase ONLY when pre-send switches are active,
-    // and also record `pendingBind` when sending from a fresh `/app` chat.
     const markPendingBindIfNewChat = () => {
       if (currentLocation.kind === 'new') {
         pendingBind = {
@@ -275,7 +579,6 @@ export default defineContentScript({
       const isEmpty = currentText.trim().length === 0;
       const hasFiles = hasEditorAttachments();
 
-      // Do not turn an empty editor press into a junk send
       if (isEmpty && !hasFiles) return;
       if (isSendButtonDisabled(sendBtn) && !hasFiles) return;
 
@@ -331,8 +634,6 @@ export default defineContentScript({
       );
     };
 
-    // Capture on window (not document) so we always run ahead of Gemini's
-    // earlier-registered document-level event delegation.
     ctx.addEventListener(
       window,
       'click',
@@ -341,6 +642,12 @@ export default defineContentScript({
         if (!sendBtn) return;
         if (isEventOnSendButton(event, sendBtn)) {
           if (isStopGeneratingButton(sendBtn)) return;
+          if (overlayEnabled && !bypassNextSend) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            handleOverlaySubmit();
+            return;
+          }
           interceptPreSend(event);
         }
       },
@@ -352,6 +659,21 @@ export default defineContentScript({
       'keydown',
       (event) => {
         if (!(event instanceof KeyboardEvent)) return;
+
+        if (
+          event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.shiftKey &&
+          event.key.toLowerCase() === 'k'
+        ) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          void setOverlayMode(!overlayEnabled, true);
+          return;
+        }
+
+        if (overlayEnabled) return;
         if (event.key !== 'Enter') return;
         if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
         if (event.isComposing || event.keyCode === 229) return;
@@ -377,15 +699,20 @@ export default defineContentScript({
     ctx.addEventListener(window, 'keypress', swallowEnterWhileInFlight, true);
     ctx.addEventListener(window, 'keyup', swallowEnterWhileInFlight, true);
 
-    // Sync config edits from Options page across all open Gemini tabs
     const unsubscribeConfig = subscribeConfigChanges((nextConfig) => {
       config = nextConfig;
       activeGroupId = resolveActiveGroup(config, activeGroupId).id;
       renderBar();
+      renderOverlay();
     });
     ctx.onInvalidated(unsubscribeConfig);
 
-    // SPA route changes (handles /app -> /app/<id>, /u/<n>/app/<id>, /gem/<gid>/<id>)
+    const unsubscribeOverlay = subscribeOverlayEnabledChanges((nextEnabled) => {
+      void setOverlayMode(nextEnabled, false);
+    });
+    ctx.onInvalidated(unsubscribeOverlay);
+    ctx.onInvalidated(() => unmountOverlay(false));
+
     ctx.addEventListener(window, 'wxt:locationchange', () => {
       const nextLoc = parseGeminiLocation(window.location.pathname);
       if (
@@ -400,17 +727,42 @@ export default defineContentScript({
       void loadStateForLocation(prevLoc, nextLoc);
     });
 
-    // Throttled DOM observer for anchor remounting & Gemini theme sync
     let rafScheduled = false;
     const observer = new MutationObserver(() => {
+      if (ctx.isInvalid) {
+        observer.disconnect();
+        return;
+      }
       if (rafScheduled) return;
       rafScheduled = true;
       window.requestAnimationFrame(() => {
         rafScheduled = false;
+        if (ctx.isInvalid) return;
         const nextTheme = detectGeminiTheme();
         if (nextTheme !== theme) {
           theme = nextTheme;
           renderBar();
+          renderOverlay();
+        }
+        if (overlayEnabled) {
+          const nextAttach = hasEditorAttachments();
+          if (nextAttach !== overlayHasAttachments) {
+            overlayHasAttachments = nextAttach;
+            renderOverlay();
+          }
+          const currentRichHost = findRichTextareaHost();
+          if (
+            !overlayMountedHost ||
+            !document.contains(overlayMountedHost) ||
+            (currentRichHost && currentRichHost !== overlayHiddenRichTextarea)
+          ) {
+            void ensureOverlayMounted(false);
+          } else if (
+            currentRichHost &&
+            currentRichHost.dataset.gpbOverlayHidden !== 'true'
+          ) {
+            setRichTextareaHidden(currentRichHost, true);
+          }
         }
         if (!mountedHost || !document.contains(mountedHost)) {
           void ensureMounted();
@@ -418,9 +770,10 @@ export default defineContentScript({
       });
     });
 
-    // Load persisted config & wait for DOM body AFTER window capture listeners
-    // have been synchronously registered at document_start.
-    config = await loadConfig().catch(() => createDefaultConfig());
+    [config, overlayEnabled] = await Promise.all([
+      loadConfig().catch(() => createDefaultConfig()),
+      loadOverlayEnabled().catch(() => false),
+    ]);
     if (ctx.isInvalid) return;
     activeGroupId = resolveActiveGroup(config, activeGroupId).id;
 
@@ -442,8 +795,10 @@ export default defineContentScript({
     });
     ctx.onInvalidated(() => observer.disconnect());
 
-    // Initial state load & mount
     await loadStateForLocation(currentLocation, currentLocation);
     await ensureMounted();
+    if (overlayEnabled) {
+      await ensureOverlayMounted(true);
+    }
   },
 });

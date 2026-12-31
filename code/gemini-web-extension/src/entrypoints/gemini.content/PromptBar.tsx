@@ -1,4 +1,4 @@
-import { Check, Settings } from 'lucide-react';
+import { Check, Settings, SquarePen } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ACTION_META, ActionIcon } from '@/components/ActionIcon';
 import {
@@ -22,6 +22,8 @@ export interface PromptBarProps {
   activeGroupId: string;
   sparseToggles: Record<string, boolean>;
   theme: GeminiTheme;
+  overlayEnabled: boolean;
+  onToggleOverlay: () => void;
   onSelectGroup: (groupId: string) => void;
   onExecuteItem: (item: ShortcutItem) => Promise<boolean> | boolean;
   onTogglePreSend: (itemId: string, nextEnabled: boolean) => void;
@@ -33,6 +35,8 @@ export function PromptBar({
   activeGroupId,
   sparseToggles,
   theme,
+  overlayEnabled,
+  onToggleOverlay,
   onSelectGroup,
   onExecuteItem,
   onTogglePreSend,
@@ -177,8 +181,19 @@ export function PromptBar({
           )}
         </div>
 
-        {/* Right: gear button to open full Options page */}
-        <div className="flex shrink-0 items-center pl-1">
+        {/* Right: overlay toggle + gear button to open full Options page */}
+        <div className="flex shrink-0 items-center gap-1 pl-1">
+          <button
+            type="button"
+            data-active={overlayEnabled ? 'true' : 'false'}
+            onClick={onToggleOverlay}
+            title={overlayEnabled ? '关闭增强输入框 (Alt+K)' : '开启增强输入框 (Alt+K)'}
+            aria-label={overlayEnabled ? '关闭增强输入框' : '开启增强输入框'}
+            aria-pressed={overlayEnabled}
+            className="gpb-chip inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full outline-none"
+          >
+            <SquarePen className="size-3 opacity-85" />
+          </button>
           <button
             type="button"
             onClick={onOpenSettings}

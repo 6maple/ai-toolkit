@@ -22,12 +22,84 @@ function isElementVisible(el: Element | null): el is HTMLElement {
   return rect.width > 0 && rect.height > 0;
 }
 
+export function findPromptEditorRaw(): HTMLElement | null {
+  for (const selector of EDITOR_SELECTORS) {
+    const el = document.querySelector(selector);
+    if (el instanceof HTMLElement && document.contains(el)) return el;
+  }
+  return null;
+}
+
 export function findPromptEditor(): HTMLElement | null {
   for (const selector of EDITOR_SELECTORS) {
     const el = document.querySelector(selector);
     if (isElementVisible(el)) return el;
   }
   return null;
+}
+
+export function findRichTextareaHost(editor?: HTMLElement | null): HTMLElement | null {
+  const target = editor ?? findPromptEditorRaw();
+  if (!target) return null;
+  const host = target.closest('rich-textarea');
+  return host instanceof HTMLElement ? host : null;
+}
+
+const HIDDEN_STYLE_PROPS: ReadonlyArray<[string, string]> = [
+  ['position', 'absolute'],
+  ['opacity', '0'],
+  ['pointer-events', 'none'],
+  ['width', '1px'],
+  ['height', '1px'],
+  ['min-height', '0'],
+  ['max-height', '1px'],
+  ['overflow', 'hidden'],
+  ['margin', '0'],
+  ['padding', '0'],
+  ['clip-path', 'inset(50%)'],
+];
+
+const hiddenStyleObservers = new WeakMap<HTMLElement, MutationObserver>();
+
+function applyHiddenInlineStyle(host: HTMLElement): void {
+  for (const [prop, value] of HIDDEN_STYLE_PROPS) {
+    if (
+      host.style.getPropertyValue(prop) !== value ||
+      host.style.getPropertyPriority(prop) !== 'important'
+    ) {
+      host.style.setProperty(prop, value, 'important');
+    }
+  }
+}
+
+function clearHiddenInlineStyle(host: HTMLElement): void {
+  for (const [prop] of HIDDEN_STYLE_PROPS) {
+    host.style.removeProperty(prop);
+  }
+}
+
+export function setRichTextareaHidden(host: HTMLElement, hidden: boolean): void {
+  if (hidden) {
+    host.dataset.gpbOverlayHidden = 'true';
+    applyHiddenInlineStyle(host);
+    if (!hiddenStyleObservers.has(host)) {
+      const obs = new MutationObserver(() => {
+        if (host.dataset.gpbOverlayHidden === 'true') {
+          applyHiddenInlineStyle(host);
+        }
+      });
+      obs.observe(host, { attributes: true, attributeFilter: ['style'] });
+      hiddenStyleObservers.set(host, obs);
+    }
+  } else {
+    delete host.dataset.gpbOverlayHidden;
+    const obs = hiddenStyleObservers.get(host);
+    if (obs) {
+      obs.disconnect();
+      hiddenStyleObservers.delete(host);
+    }
+    clearHiddenInlineStyle(host);
+  }
 }
 
 function hasVisibleBackground(style: CSSStyleDeclaration): boolean {
@@ -73,7 +145,7 @@ function stepOutOfHorizontalRow(el: HTMLElement): HTMLElement {
  * OUTSIDE and directly BELOW the pill (above the disclaimer text).
  */
 export function findBarMountAnchor(): HTMLElement | null {
-  const editor = findPromptEditor();
+  const editor = findPromptEditor() ?? findPromptEditorRaw();
   if (!editor) return null;
 
   // 1. Walk up from the editor to find the outermost visible rounded pill
@@ -430,4 +502,58 @@ export function detectGeminiTheme(): GeminiTheme {
   return window.matchMedia('(prefers-color-scheme: dark)').matches
     ? 'dark'
     : 'light';
+}
+
+function dispatchFilesToInput(input: HTMLInputElement, files: File[]): boolean {
+  if (files.length === 0) return false;
+  try {
+    const dt = new DataTransfer();
+    for (const file of files) {
+      dt.items.add(file);
+    }
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Forwards pasted or dropped files into Gemini's permanent hidden file inputs
+ * (`input.hidden-file-input`), routing images/videos to the media input and
+ * documents/code to the general file input.
+ */
+export function forwardFilesToGemini(fileList: FileList | File[]): boolean {
+  const files = Array.from(fileList);
+  if (files.length === 0) return false;
+
+  const inputs = Array.from(
+    document.querySelectorAll<HTMLInputElement>('input.hidden-file-input, input[type="file"]'),
+  );
+  if (inputs.length === 0) return false;
+
+  const mediaInput =
+    inputs.find((el) => (el.accept || '').toLowerCase().includes('image')) ?? inputs[0]!;
+  const docInput =
+    inputs.find((el) => !(el.accept || '').toLowerCase().includes('image/*')) ?? inputs[0]!;
+
+  const mediaFiles: File[] = [];
+  const otherFiles: File[] = [];
+  for (const file of files) {
+    if (file.type.startsWith('image/') || file.type.startsWith('video/')) {
+      mediaFiles.push(file);
+    } else {
+      otherFiles.push(file);
+    }
+  }
+
+  let forwarded = false;
+  if (mediaFiles.length > 0) {
+    forwarded = dispatchFilesToInput(mediaInput, mediaFiles) || forwarded;
+  }
+  if (otherFiles.length > 0) {
+    forwarded = dispatchFilesToInput(docInput, otherFiles) || forwarded;
+  }
+  return forwarded;
 }

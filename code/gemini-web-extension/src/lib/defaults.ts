@@ -1,3 +1,4 @@
+import { DEFAULT_SKILL_LOAD_TEMPLATE } from './slash';
 import type {
   ActionType,
   ExtensionConfig,
@@ -56,6 +57,7 @@ export function createDefaultConfig(): ExtensionConfig {
   return {
     version: 1,
     defaultGroupId: 'group_general',
+    skillLoadTemplate: DEFAULT_SKILL_LOAD_TEMPLATE,
     items,
     groups,
   };
@@ -145,9 +147,15 @@ export function normalizeConfig(raw: unknown): ExtensionConfig {
     ? rawDefaultGroupId
     : groups[0]!.id;
 
+  const skillLoadTemplate =
+    typeof obj.skillLoadTemplate === 'string' && obj.skillLoadTemplate.length > 0
+      ? obj.skillLoadTemplate
+      : DEFAULT_SKILL_LOAD_TEMPLATE;
+
   return {
     version: 1,
     defaultGroupId,
+    skillLoadTemplate,
     items,
     groups,
   };

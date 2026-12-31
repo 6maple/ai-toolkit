@@ -165,3 +165,41 @@ export function subscribeConfigChanges(
     storageEvents.removeListener(listener);
   };
 }
+
+export const OVERLAY_ENABLED_STORAGE_KEY = 'ui:overlayEnabled';
+
+export async function loadOverlayEnabled(
+  storage: StorageAreaLike = getDefaultStorage(),
+): Promise<boolean> {
+  const result = await storage.get(OVERLAY_ENABLED_STORAGE_KEY);
+  return result[OVERLAY_ENABLED_STORAGE_KEY] === true;
+}
+
+export async function saveOverlayEnabled(
+  enabled: boolean,
+  storage: StorageAreaLike = getDefaultStorage(),
+): Promise<void> {
+  await storage.set({ [OVERLAY_ENABLED_STORAGE_KEY]: Boolean(enabled) });
+}
+
+export function subscribeOverlayEnabledChanges(
+  onChange: (enabled: boolean) => void,
+): () => void {
+  const storageEvents = getExtensionApi()?.storage?.onChanged;
+  if (!storageEvents) return () => {};
+
+  const listener = (
+    changes: Record<string, { oldValue?: unknown; newValue?: unknown }>,
+    areaName: string,
+  ) => {
+    if (areaName !== 'local') return;
+    const change = changes[OVERLAY_ENABLED_STORAGE_KEY];
+    if (!change) return;
+    onChange(change.newValue === true);
+  };
+
+  storageEvents.addListener(listener);
+  return () => {
+    storageEvents.removeListener(listener);
+  };
+}

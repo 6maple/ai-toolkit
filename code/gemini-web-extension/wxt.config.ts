@@ -51,6 +51,7 @@ export default defineConfig({
     description:
       'Gemini 网页端快捷提示词栏：按会话切换分组，支持复制、追加、模板替换与发送前自动改写开关',
     permissions: ['storage'],
+    host_permissions: ['http://127.0.0.1:38475/*'],
     action: {
       default_title: '打开 Gemini Prompt Bar 设置',
     },

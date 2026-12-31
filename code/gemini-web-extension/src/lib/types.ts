@@ -38,6 +38,7 @@ export interface ShortcutGroup {
 export interface ExtensionConfig {
   version: 1;
   defaultGroupId: string;
+  skillLoadTemplate: string;
   items: ShortcutItem[];
   groups: ShortcutGroup[];
 }
@@ -49,6 +50,18 @@ export interface ConversationState {
   updatedAt: number;
 }
 
-export interface RuntimeMessage {
-  type: 'OPEN_OPTIONS';
+export interface LocalSkill {
+  name: string;
+  description: string;
+  path: string;
 }
+
+export interface LocalSkillsResponse {
+  ok: boolean;
+  skills: LocalSkill[];
+  error?: string;
+}
+
+export type RuntimeMessage =
+  | { type: 'OPEN_OPTIONS' }
+  | { type: 'FETCH_LOCAL_SKILLS' };
