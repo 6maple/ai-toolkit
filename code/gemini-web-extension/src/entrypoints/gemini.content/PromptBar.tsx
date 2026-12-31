@@ -78,6 +78,14 @@ export function PromptBar({
     }, 360);
   };
 
+  const triggerFlash = (id: string) => {
+    setFlashId(id);
+    if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
+    flashTimerRef.current = window.setTimeout(() => {
+      setFlashId((prev) => (prev === id ? null : prev));
+    }, 1000);
+  };
+
   const handleChipClick = async (item: ShortcutItem) => {
     clearHover();
     if (item.type === 'pre-send') {
@@ -87,20 +95,16 @@ export function PromptBar({
     }
 
     const ok = await onExecuteItem(item);
-    if (ok) {
-      setFlashId(item.id);
-      if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
-      flashTimerRef.current = window.setTimeout(() => {
-        setFlashId((prev) => (prev === item.id ? null : prev));
-      }, 1000);
-    }
+    if (ok) triggerFlash(item.id);
   };
 
   return (
     <div ref={rootRef} className="gpb-root" data-theme={theme}>
       <div className="flex w-full items-center gap-2">
         {/* Left: shadcn (Base UI) Select with portal mounted inside ShadowRoot */}
+        <div className="flex shrink-0 items-center gap-2">
         <Select
+          modal={false}
           value={activeGroup.id}
           onValueChange={(val) => {
             if (typeof val === 'string') onSelectGroup(val);
@@ -119,18 +123,19 @@ export function PromptBar({
         </Select>
 
         <span
-          className="h-3.5 w-px shrink-0"
+          className="h-3 w-px shrink-0"
           style={{ backgroundColor: 'var(--gpb-border)' }}
         />
+        </div>
 
         {/* Middle: single flat horizontal scrollable strip of shortcut chips */}
         <div
-          className="gpb-scroll-strip flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto whitespace-nowrap"
+          className="gpb-scroll-strip flex min-w-0 flex-1 items-center gap-1 overflow-x-auto whitespace-nowrap"
           onScroll={clearHover}
         >
           {items.length === 0 ? (
             <span
-              className="px-1 text-xs"
+              className="px-1 text-[11px]"
               style={{ color: 'var(--gpb-text-muted)' }}
             >
               该分组暂无快捷项，点击右侧齿轮添加
@@ -152,20 +157,20 @@ export function PromptBar({
                   onMouseEnter={(e) => handleMouseEnter(item, e.currentTarget)}
                   onMouseLeave={clearHover}
                   onFocus={clearHover}
-                  className="gpb-chip inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs font-medium outline-none"
+                  className="gpb-chip inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 text-[11px] font-medium outline-none"
                 >
                   {isFlashing ? (
                     <Check
-                      className="size-3.5 shrink-0"
+                      className="size-3 shrink-0"
                       style={{ color: 'var(--gpb-success)' }}
                     />
                   ) : (
                     <ActionIcon
                       type={item.type}
-                      className="size-3.5 shrink-0 opacity-85"
+                      className="size-3 shrink-0 opacity-85"
                     />
                   )}
-                  <span className="max-w-36 truncate">{item.label}</span>
+                  <span className="max-w-24 truncate">{item.label}</span>
                 </button>
               );
             })
@@ -173,15 +178,17 @@ export function PromptBar({
         </div>
 
         {/* Right: gear button to open full Options page */}
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          title="管理快捷项与分组"
-          aria-label="管理快捷项与分组"
-          className="gpb-chip inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full outline-none"
-        >
-          <Settings className="size-3.5 opacity-80" />
-        </button>
+        <div className="flex shrink-0 items-center pl-1">
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            title="管理快捷项与分组"
+            aria-label="管理快捷项与分组"
+            className="gpb-chip inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full outline-none"
+          >
+            <Settings className="size-3 opacity-80" />
+          </button>
+        </div>
       </div>
 
       {/* Sibling layer outside overflow-x container so tooltip is never clipped */}

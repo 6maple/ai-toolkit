@@ -361,7 +361,7 @@ export function waitForSendReadyAndClick(
     onAbort?: () => void;
   } = {},
 ): void {
-  const { minDelayMs = 300, timeoutMs = 650, onAbort } = options;
+  const { minDelayMs = 0, timeoutMs = 350, onAbort } = options;
   const start = performance.now();
 
   const step = () => {

@@ -14,14 +14,14 @@ export function SelectTrigger({
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
       className={cn(
-        'inline-flex h-7 shrink-0 cursor-pointer items-center justify-between gap-1.5 rounded-full border border-[var(--gpb-border,var(--border))] bg-[var(--gpb-surface,var(--card))] px-2.5 text-xs font-medium text-[var(--gpb-text,var(--foreground))] outline-none transition-colors hover:border-[var(--gpb-border-strong,var(--ring))] hover:bg-[var(--gpb-surface-hover,var(--muted))] focus-visible:ring-2 focus-visible:ring-[var(--gpb-accent,var(--ring))]/40 disabled:pointer-events-none disabled:opacity-50',
+        'inline-flex h-6 shrink-0 cursor-pointer items-center justify-between gap-1 rounded-full border border-[var(--gpb-border,var(--border))] bg-[var(--gpb-surface,var(--card))] px-2 text-[11px] font-medium text-[var(--gpb-text,var(--foreground))] outline-none transition-colors hover:border-[var(--gpb-border-strong,var(--ring))] hover:bg-[var(--gpb-surface-hover,var(--muted))] focus-visible:ring-2 focus-visible:ring-[var(--gpb-accent,var(--ring))]/40 disabled:pointer-events-none disabled:opacity-50',
         className,
       )}
       {...props}
     >
-      <span className="max-w-32 truncate">{children}</span>
+      <span className="max-w-20 truncate">{children}</span>
       <SelectPrimitive.Icon className="flex shrink-0 items-center opacity-70">
-        <ChevronDown className="size-3.5" />
+        <ChevronDown className="size-3" />
       </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   );
@@ -31,12 +31,14 @@ export function SelectContent({
   className,
   children,
   container,
+  positionMethod = 'fixed',
   side = 'top',
   sideOffset = 6,
   align = 'start',
   ...props
 }: SelectPrimitive.Popup.Props & {
   container?: SelectPrimitive.Portal.Props['container'];
+  positionMethod?: SelectPrimitive.Positioner.Props['positionMethod'];
   side?: SelectPrimitive.Positioner.Props['side'];
   sideOffset?: number;
   align?: SelectPrimitive.Positioner.Props['align'];
@@ -44,6 +46,7 @@ export function SelectContent({
   return (
     <SelectPrimitive.Portal container={container}>
       <SelectPrimitive.Positioner
+        positionMethod={positionMethod}
         side={side}
         sideOffset={sideOffset}
         align={align}

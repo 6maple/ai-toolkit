@@ -31,13 +31,13 @@
     "Segoe UI",
     "Microsoft YaHei",
     sans-serif;
-  font-size: 12px;
+  font-size: 11px;
   line-height: 1.4;
   color: var(--gpb-text);
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  padding: 6px 2px 2px;
+  padding: 4px 0 2px;
 }
 
 .gpb-root[data-theme="dark"] {

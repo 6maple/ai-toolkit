@@ -48,19 +48,17 @@ import { PromptBar } from './PromptBar';
 export default defineContentScript({
   matches: ['https://gemini.google.com/*'],
   cssInjectionMode: 'ui',
-  runAt: 'document_idle',
+  runAt: 'document_start',
 
   async main(ctx) {
-    let config: ExtensionConfig = await loadConfig().catch(() =>
-      createDefaultConfig(),
-    );
+    let config: ExtensionConfig = createDefaultConfig();
     let currentLocation: ParsedGeminiLocation = parseGeminiLocation(
       window.location.pathname,
     );
     let activeGroupId = config.defaultGroupId;
     let sparseToggles: Record<string, boolean> = {};
     let pendingBind: PendingBindState | null = null;
-    let theme: GeminiTheme = detectGeminiTheme();
+    let theme: GeminiTheme = 'light';
 
     // One-shot bypass flag to prevent re-entry loop when we re-trigger Send
     let bypassNextSend = false;
@@ -310,8 +308,8 @@ export default defineContentScript({
           pendingPreSendInFlight = false;
         },
         {
-          minDelayMs: 300,
-          timeoutMs: 650,
+          minDelayMs: 0,
+          timeoutMs: 350,
           onAbort: () => {
             pendingPreSendInFlight = false;
           },
@@ -319,15 +317,29 @@ export default defineContentScript({
       );
     };
 
+    const isEventOnSendButton = (
+      event: Event,
+      sendBtn: HTMLButtonElement,
+    ): boolean => {
+      if (typeof event.composedPath === 'function') {
+        return event.composedPath().includes(sendBtn);
+      }
+      const target = event.target;
+      return (
+        target instanceof Element &&
+        (target === sendBtn || sendBtn.contains(target))
+      );
+    };
+
+    // Capture on window (not document) so we always run ahead of Gemini's
+    // earlier-registered document-level event delegation.
     ctx.addEventListener(
-      document,
+      window,
       'click',
       (event) => {
-        const target = event.target;
-        if (!(target instanceof Element)) return;
         const sendBtn = findSendButton();
         if (!sendBtn) return;
-        if (target === sendBtn || sendBtn.contains(target)) {
+        if (isEventOnSendButton(event, sendBtn)) {
           if (isStopGeneratingButton(sendBtn)) return;
           interceptPreSend(event);
         }
@@ -336,7 +348,7 @@ export default defineContentScript({
     );
 
     ctx.addEventListener(
-      document,
+      window,
       'keydown',
       (event) => {
         if (!(event instanceof KeyboardEvent)) return;
@@ -354,6 +366,16 @@ export default defineContentScript({
       },
       true,
     );
+
+    const swallowEnterWhileInFlight = (event: Event) => {
+      if (!pendingPreSendInFlight) return;
+      if (!(event instanceof KeyboardEvent) || event.key !== 'Enter') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+
+    ctx.addEventListener(window, 'keypress', swallowEnterWhileInFlight, true);
+    ctx.addEventListener(window, 'keyup', swallowEnterWhileInFlight, true);
 
     // Sync config edits from Options page across all open Gemini tabs
     const unsubscribeConfig = subscribeConfigChanges((nextConfig) => {
@@ -396,6 +418,22 @@ export default defineContentScript({
       });
     });
 
+    // Load persisted config & wait for DOM body AFTER window capture listeners
+    // have been synchronously registered at document_start.
+    config = await loadConfig().catch(() => createDefaultConfig());
+    if (ctx.isInvalid) return;
+    activeGroupId = resolveActiveGroup(config, activeGroupId).id;
+
+    if (document.readyState === 'loading' || !document.body) {
+      await new Promise<void>((resolve) => {
+        ctx.addEventListener(document, 'DOMContentLoaded', () => resolve(), {
+          once: true,
+        });
+      });
+    }
+    if (ctx.isInvalid || !document.body) return;
+
+    theme = detectGeminiTheme();
     observer.observe(document.body, {
       childList: true,
       subtree: true,
