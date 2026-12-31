@@ -228,21 +228,24 @@ test('NOTE.md > 100 lines triggers ./<子题>.md demote reminder in both grill-q
   assert.match(c.stdout, /# 收尾前卡点/);
 });
 
-test('Non-existent or missing dirName in grill-question/grill-close degrades gracefully without creating dir', () => {
+test('Non-existent or missing dirName in grill-question/grill-close fails fast without creating dir', () => {
   const cwd = makeTempDir();
   runCli(['grill', 'existing-one'], { cwd, env: {} });
 
   const missingQ = runCli(['grill-question', 'typo-dir'], { cwd, env: {} });
-  assert.equal(missingQ.exitCode, 0);
-  assert.match(missingQ.stdout, /未找到事项目录/);
-  assert.match(missingQ.stdout, /existing-one/);
-  assert.match(missingQ.stdout, /# 发问前卡点/);
+  assert.equal(missingQ.exitCode, 1);
+  assert.match(missingQ.stderr, /未找到事项目录/);
+  assert.match(missingQ.stderr, /existing-one/);
   assert.equal(fs.existsSync(path.join(cwd, '.ja', 'notes', 'typo-dir')), false);
 
+  const bareQ = runCli(['grill-question'], { cwd, env: {} });
+  assert.equal(bareQ.exitCode, 1);
+  assert.match(bareQ.stderr, /缺少 <目录名>/);
+
   const bareClose = runCli(['grill-close'], { cwd, env: {} });
-  assert.equal(bareClose.exitCode, 0);
-  assert.match(bareClose.stdout, /已降级返回基础收尾卡点/);
-  assert.match(bareClose.stdout, /# 收尾前卡点/);
+  assert.equal(bareClose.exitCode, 1);
+  assert.match(bareClose.stderr, /缺少 <目录名>/);
+  assert.match(bareClose.stderr, /existing-one/);
 });
 
 test('Direct subprocess execution of bin/ja.mjs works end-to-end', () => {
@@ -264,9 +267,6 @@ test('ja grill injects ~/.ja/memory/INDEX.md and ja grill-close injects memory-m
   assert.equal(c.exitCode, 0);
   assert.equal(c.stdout.includes(expectedMaint), true);
   assert.match(c.stdout, /检查长期记忆/);
-
-  const bareClose = runCli(['grill-close'], { cwd, env: {}, homedir: fakeHome });
-  assert.equal(bareClose.stdout.includes(expectedMaint), true);
 });
 
 test('RAW_LOG_REANCHOR_BYTES is 100 KB', () => {
@@ -871,6 +871,19 @@ test('ja memory submit enforces validation, handles Chinese filenames, isolates 
   assert.match(nextDigest.stdout, /note-b/);
   assert.doesNotMatch(nextDigest.stdout, /note-a/);
 
+  // While note-b is still pending, ja memory tidy hard-gates and does NOT dump memory-tidy.md
+  const gatedTidy = runCli(['memory', 'tidy'], { cwd, env: {}, homedir: fakeHome, now: t3 });
+  assert.equal(gatedTidy.exitCode, 0);
+  assert.match(gatedTidy.stdout, /仍有 1 篇未消化已收尾笔记，已暂停进入 `tidy`/);
+  assert.doesNotMatch(gatedTidy.stdout, /# 草稿转正与正式记忆整理/);
+
+  // Finish digesting note-b so tidy can proceed
+  const okDigestB = runCli(
+    ['memory', 'submit', 'digest', '--cutoff', t2.toISOString(), '--summary', '消化 note-b'],
+    { cwd, env: {}, homedir: fakeHome, now: t3 }
+  );
+  assert.equal(okDigestB.exitCode, 0, okDigestB.stderr);
+
   // Now simulate tidy modifying BOTH global/USER.md and projects/demo/MEMORY.md + deleting draft
   fs.appendFileSync(path.join(memDir, 'global', 'USER.md'), '- 新增全局原则测试。\n', 'utf8');
   fs.unlinkSync(path.join(memDir, 'drafts', '中文草稿.md'));
@@ -879,6 +892,9 @@ test('ja memory submit enforces validation, handles Chinese filenames, isolates 
     fs.readFileSync(idxPath, 'utf8').replace('- [中文草稿](./drafts/中文草稿.md)：测试', '（暂无）'),
     'utf8'
   );
+
+  // Pre-stage projects/demo/MEMORY.md to verify `--only` prevents leaking it into feat(global)!
+  git(['add', '--', 'projects/demo/MEMORY.md']);
 
   // Missing --global-reason must block submit tidy
   const blockedTidy = runCli(['memory', 'submit', 'tidy', '--summary', '整理记忆'], {
@@ -914,6 +930,8 @@ test('ja memory submit enforces validation, handles Chinese filenames, isolates 
   const logSubjects = git(['log', '-n', '3', '--format=%s']).trim().split(/\r?\n/);
   assert.equal(logSubjects[0], 'chore(memory): 转正草稿并补全局原则');
   assert.equal(logSubjects[1], 'feat(global): 转正草稿并补全局原则');
+  const globalCommitFiles = git(['show', '--name-only', '--format=', 'HEAD~1']).trim().split(/\r?\n/);
+  assert.deepEqual(globalCommitFiles, ['global/USER.md']);
   const globalCommitBody = git(['log', '-n', '1', '--format=%B', 'HEAD~1']);
   assert.match(globalCommitBody, /跨两项目证实（2026-12-31）/);
 
@@ -926,4 +944,184 @@ test('ja memory submit enforces validation, handles Chinese filenames, isolates 
   });
   assert.equal(noopTidy.exitCode, 0);
   assert.match(noopTidy.stdout, /提交：无改动/);
+});
+
+
+test('per-note digested tracking preserves out-of-order 进行中 notes without stalling newer notes', () => {
+  const cwd = makeTempDir();
+  const fakeHome = makeTempDir();
+  initTestMemoryHome(fakeHome, { withGit: true });
+
+  const t0 = new Date('2026-12-31T09:00:00.000Z');
+  const t1 = new Date('2026-12-31T10:00:00.000Z');
+  const t2 = new Date('2026-12-31T10:02:00.000Z');
+  const t3 = new Date('2026-12-31T10:05:00.000Z');
+
+  // Note C (09:00): stays 进行中 forever (abandoned)
+  runCli(['grill', 'note-c'], { cwd, env: {}, homedir: fakeHome, now: t0 });
+  runCli(['grill-close', 'note-c'], { cwd, env: {}, homedir: fakeHome, now: t0 });
+
+  // Note B (10:00): temporarily still 进行中 during first digest
+  runCli(['grill', 'note-b'], { cwd, env: {}, homedir: fakeHome, now: t1 });
+  runCli(['grill-close', 'note-b'], { cwd, env: {}, homedir: fakeHome, now: t1 });
+
+  // Note A (10:02): already 已对齐
+  runCli(['grill', 'note-a'], { cwd, env: {}, homedir: fakeHome, now: t2 });
+  runCli(['grill-close', 'note-a'], { cwd, env: {}, homedir: fakeHome, now: t2 });
+  const noteAPath = path.join(cwd, '.ja', 'notes', 'note-a', 'NOTE.md');
+  fs.writeFileSync(noteAPath, fs.readFileSync(noteAPath, 'utf8').replace('- 状态：进行中', '- 状态：已对齐'));
+
+  // Digest #1: picks up only note-a, skips note-b & note-c
+  const d1 = runCli(['memory', 'digest'], { cwd, env: {}, homedir: fakeHome, now: t2 });
+  assert.match(d1.stdout, /待提炼笔记：1 篇/);
+  assert.match(d1.stdout, /note-a/);
+
+  const s1 = runCli(
+    ['memory', 'submit', 'digest', '--cutoff', t2.toISOString(), '--summary', '消化 note-a'],
+    { cwd, env: {}, homedir: fakeHome, now: t2 }
+  );
+  assert.equal(s1.exitCode, 0, s1.stderr);
+
+  // Now note-b flips to 已对齐 WITHOUT re-running grill-close -> must NOT be lost!
+  const noteBPath = path.join(cwd, '.ja', 'notes', 'note-b', 'NOTE.md');
+  fs.writeFileSync(noteBPath, fs.readFileSync(noteBPath, 'utf8').replace('- 状态：进行中', '- 状态：已对齐'));
+
+  const d2 = runCli(['memory', 'digest'], { cwd, env: {}, homedir: fakeHome, now: t3 });
+  assert.match(d2.stdout, /待提炼笔记：1 篇/);
+  assert.match(d2.stdout, /note-b/);
+  assert.doesNotMatch(d2.stdout, /note-a/);
+});
+
+test('ja memory submit digest isolates pre-staged formal files via --only', () => {
+  const cwd = makeTempDir();
+  const fakeHome = makeTempDir();
+  const memDir = initTestMemoryHome(fakeHome, { withGit: true });
+  const git = (args) =>
+    execFileSync('git', args, { cwd: memDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+  // Pre-stage a formal project memory edit
+  fs.appendFileSync(path.join(memDir, 'projects', 'demo', 'MEMORY.md'), '- pre-staged\n', 'utf8');
+  git(['add', '--', 'projects/demo/MEMORY.md']);
+
+  // Create a new untracked draft + register in INDEX.md
+  fs.writeFileSync(path.join(memDir, 'drafts', 'new-draft.md'), '# new\n\n- 更新：2026-12-31\n', 'utf8');
+  const idxPath = path.join(memDir, 'INDEX.md');
+  fs.writeFileSync(
+    idxPath,
+    fs.readFileSync(idxPath, 'utf8').replace('（暂无）', '- [new-draft](./drafts/new-draft.md)：test'),
+    'utf8'
+  );
+
+  const res = runCli(['memory', 'submit', 'digest', '--summary', '新增草稿'], {
+    cwd,
+    env: {},
+    homedir: fakeHome
+  });
+  assert.equal(res.exitCode, 0, res.stderr);
+
+  const committedFiles = git(['show', '--name-only', '--format=', 'HEAD']).trim().split(/\r?\n/).sort();
+  assert.deepEqual(committedFiles, ['INDEX.md', 'drafts/new-draft.md']);
+
+  // Pre-staged formal file remains untouched in git status
+  const statusAfter = git(['status', '--porcelain']).trim();
+  assert.match(statusAfter, /projects\/demo\/MEMORY\.md/);
+});
+
+test('ja grill* supports --session flag, rejects unknown flags, deduplicates INDEX case-insensitively on Windows, and reanchor appends full grill.md', () => {
+  const cwd = makeTempDir();
+  const fakeHome = makeTempDir();
+  const fakeLog = path.join(makeTempDir(), 'manual.jsonl');
+  fs.writeFileSync(fakeLog, 'x'.repeat(2048), 'utf8');
+
+  // Unknown flag rejected
+  const bad = runCli(['grill', 'Auth-Flow', '--unknown', '1'], { cwd, env: {}, homedir: fakeHome });
+  assert.equal(bad.exitCode, 1);
+  assert.match(bad.stderr, /未知参数/);
+
+  // --session flag works cleanly and is inherited by grill-question
+  const g1 = runCli(['grill', 'Auth-Flow', '--session', fakeLog], { cwd, env: {}, homedir: fakeHome });
+  assert.equal(g1.exitCode, 0);
+
+  if (process.platform === 'win32') {
+    runCli(['grill', 'auth-flow'], { cwd, env: {}, homedir: fakeHome });
+    const idx = fs.readFileSync(path.join(cwd, '.ja', 'notes', 'INDEX.md'), 'utf8');
+    const matches = idx.match(/NOTE\.md/gi) || [];
+    assert.equal(matches.length, 1);
+  }
+
+  // Trigger 3-round fallback reanchor -> verifies progress never displays 4/3 and full # Grill is appended
+  const t0 = new Date('2026-12-31T10:00:00.000Z');
+  runCli(['grill', 'reanchor-check'], { cwd, env: {}, homedir: fakeHome, now: t0 });
+  runCli(['grill-question', 'reanchor-check'], { cwd, env: {}, homedir: fakeHome, now: t0 });
+  runCli(['grill-question', 'reanchor-check'], { cwd, env: {}, homedir: fakeHome, now: t0 });
+  runCli(['grill-question', 'reanchor-check'], { cwd, env: {}, homedir: fakeHome, now: t0 });
+  const q4 = runCli(['grill-question', 'reanchor-check'], { cwd, env: {}, homedir: fakeHome, now: t0 });
+  assert.match(q4.stdout, /# 中程召回与校准/);
+  assert.match(q4.stdout, /# Grill/);
+  assert.match(q4.stdout, /第 3\/3 轮/);
+  assert.doesNotMatch(q4.stdout, /第 4\/3 轮/);
+});
+
+test('Antigravity transcript extracts real input_tokens + cache_read_tokens and zero-delta falls back to round progress', () => {
+  const cwd = makeTempDir();
+  const fakeHome = makeTempDir();
+  const agyLog = path.join(makeTempDir(), 'transcript.jsonl');
+  fs.writeFileSync(
+    agyLog,
+    `${JSON.stringify({
+      step_index: 10,
+      type: 'PLANNER_RESPONSE',
+      input_tokens: 7035,
+      cache_read_tokens: 415605,
+      output_tokens: 1015
+    })}\n`,
+    'utf8'
+  );
+  assert.equal(extractContextTokens(agyLog), 422640);
+
+  // When tokenDelta === 0, progressText must NOT show +0k / 50k tokens
+  runCli(['grill', 'agy-tok', '--session', agyLog], { cwd, env: {}, homedir: fakeHome });
+  const q1 = runCli(['grill-question', 'agy-tok'], { cwd, env: {}, homedir: fakeHome });
+  assert.doesNotMatch(q1.stdout, /\+0k \/ 50k tokens/);
+  assert.match(q1.stdout, /第 1\/3 轮/);
+});
+
+test('auditMemoryDirectory expands ~ in external memory paths and catches broken L1 topic links', () => {
+  const fakeHome = makeTempDir();
+  const memDir = initTestMemoryHome(fakeHome, { withGit: true });
+  const extDir = path.join(fakeHome, '.orca', 'bots', 'demo-bot');
+  fs.mkdirSync(extDir, { recursive: true });
+  fs.writeFileSync(path.join(extDir, 'MEMORY.md'), '# bot\n', 'utf8');
+
+  const demoMemPath = path.join(memDir, 'projects', 'demo', 'MEMORY.md');
+  fs.writeFileSync(
+    demoMemPath,
+    [
+      '# demo 项目记忆',
+      '',
+      '## 外部宿主记忆入口',
+      '',
+      '| 读取条件 | 外部记忆路径 |',
+      '| --- | --- |',
+      '| 测试 | `~/.orca/bots/demo-bot/MEMORY.md` |',
+      '',
+      '- 专题：[sub.md](./topics/sub.md)、[missing.md](./topics/missing.md)。',
+      ''
+    ].join('\n'),
+    'utf8'
+  );
+
+  const tidyOut = runCli(['memory', 'tidy'], { cwd: fakeHome, env: {}, homedir: fakeHome });
+  assert.equal(tidyOut.exitCode, 0);
+  assert.match(tidyOut.stdout, /demo-bot.*修改：/);
+  assert.doesNotMatch(tidyOut.stdout, /【路径不存在】/);
+  assert.match(tidyOut.stdout, /L1 专题坏链：`projects\/demo\/MEMORY\.md → topics\/missing\.md`/);
+
+  const submitRes = runCli(['memory', 'submit', 'tidy', '--summary', 'test broken topic'], {
+    cwd: fakeHome,
+    env: {},
+    homedir: fakeHome
+  });
+  assert.equal(submitRes.exitCode, 1);
+  assert.match(submitRes.stderr, /L1 专题坏链：projects\/demo\/MEMORY\.md → topics\/missing\.md/);
 });

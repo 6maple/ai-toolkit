@@ -16,6 +16,7 @@ import {
   statOrNull,
   statSizeOrNull,
   extractContextTokens,
+  expandHome,
   detectSessionFromEnv,
   resolveManualSession,
   parseJsonlText,
@@ -108,7 +109,7 @@ function buildNoteSkeleton(dirName, today) {
   ].join('\n');
 }
 
-function ensureIndexRegistration(notesRoot, dirName) {
+function ensureIndexRegistration(notesRoot, dirName, isWin = process.platform === 'win32') {
   const indexPath = path.join(notesRoot, 'INDEX.md');
   const linkToken = `(./${dirName}/NOTE.md)`;
   const row = `- [${dirName}]${linkToken} | 进行中 | 待补充适用情境\n`;
@@ -117,11 +118,40 @@ function ensureIndexRegistration(notesRoot, dirName) {
     return indexPath;
   }
   const existing = fs.readFileSync(indexPath, 'utf8');
-  if (!existing.includes(linkToken)) {
+  const alreadyRegistered = isWin
+    ? existing.toLowerCase().includes(linkToken.toLowerCase())
+    : existing.includes(linkToken);
+  if (!alreadyRegistered) {
     const sep = existing.endsWith('\n') || existing.length === 0 ? '' : '\n';
     fs.writeFileSync(indexPath, `${existing}${sep}${row}`, 'utf8');
   }
   return indexPath;
+}
+
+export function parseGrillArgs(args, { allowEmptyDir = false } = {}) {
+  let dirName = null;
+  let sessionArg = null;
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i];
+    if (token === '--session') {
+      if (i + 1 >= args.length) return { error: '参数 `--session` 缺少值。' };
+      sessionArg = args[++i];
+    } else if (token.startsWith('--session=')) {
+      sessionArg = token.slice('--session='.length);
+    } else if (token.startsWith('-')) {
+      return { error: `未知参数 "${token}"。可用参数：\`--session <当前会话路径或ID>\`。` };
+    } else if (dirName === null) {
+      dirName = token;
+    } else if (sessionArg === null) {
+      sessionArg = token;
+    } else {
+      return { error: `多余位置参数 "${token}"。` };
+    }
+  }
+  if (!allowEmptyDir && !dirName) {
+    return { dirName: null, sessionArg, missingDir: true };
+  }
+  return { dirName, sessionArg, missingDir: false };
 }
 
 function formatExistingDirsHint(notesRoot) {
@@ -141,12 +171,13 @@ function toPosixRelPath(relPath) {
   return relPath.replace(/\\/g, '/').replace(/^\.\//, '');
 }
 
-export function computeMemoryWatermarks(stateRows) {
+export function computeMemoryWatermarks(stateRows, isWin = process.platform === 'win32') {
   let lastDigestCutoffMs = 0;
   let lastDigestCutoffIso = null;
   let lastDigestTimeMs = null;
   let lastTidyTimeMs = null;
   let lastTidyDoneMs = 0;
+  const digestedByNote = new Map();
 
   for (const row of stateRows) {
     if (!row || typeof row !== 'object') continue;
@@ -158,12 +189,28 @@ export function computeMemoryWatermarks(stateRows) {
         lastDigestTimeMs = lastDigestTimeMs === null ? tsMs : Math.max(lastDigestTimeMs, tsMs);
       }
       if (row.kind === 'done') {
-        const cutoffIso = typeof row.cutoff === 'string' && row.cutoff.trim() ? row.cutoff.trim() : row.ts;
-        const cutoffMs = Date.parse(cutoffIso);
-        const effectiveMs = Number.isNaN(cutoffMs) ? tsMs : cutoffMs;
-        if (effectiveMs >= lastDigestCutoffMs) {
-          lastDigestCutoffMs = effectiveMs;
-          lastDigestCutoffIso = Number.isNaN(cutoffMs) ? row.ts : cutoffIso;
+        if (Array.isArray(row.digested)) {
+          for (const item of row.digested) {
+            if (!item || typeof item.note !== 'string' || !item.note.trim()) continue;
+            const itemMs = Date.parse(item.ts);
+            const effItemMs = Number.isNaN(itemMs) ? tsMs : itemMs;
+            const key = normalizePathKey(item.note.trim(), isWin);
+            const prev = digestedByNote.get(key) ?? 0;
+            if (effItemMs > prev) digestedByNote.set(key, effItemMs);
+          }
+          const cutoffIso = typeof row.cutoff === 'string' && row.cutoff.trim() ? row.cutoff.trim() : row.ts;
+          if (!lastDigestCutoffIso || Date.parse(cutoffIso) >= Date.parse(lastDigestCutoffIso)) {
+            lastDigestCutoffIso = cutoffIso;
+          }
+        } else {
+          // Legacy scalar cutoff row (without per-note digested array)
+          const cutoffIso = typeof row.cutoff === 'string' && row.cutoff.trim() ? row.cutoff.trim() : row.ts;
+          const cutoffMs = Date.parse(cutoffIso);
+          const effectiveMs = Number.isNaN(cutoffMs) ? tsMs : cutoffMs;
+          if (effectiveMs >= lastDigestCutoffMs) {
+            lastDigestCutoffMs = effectiveMs;
+            lastDigestCutoffIso = Number.isNaN(cutoffMs) ? row.ts : cutoffIso;
+          }
         }
       }
     } else if (row.mode === 'tidy') {
@@ -181,18 +228,30 @@ export function computeMemoryWatermarks(stateRows) {
     lastDigestCutoffIso,
     lastDigestTimeMs,
     lastTidyTimeMs,
-    lastTidyDoneMs
+    lastTidyDoneMs,
+    digestedByNote
   };
 }
 
-export function dedupePendingNotes(noteRows, lastDigestCutoffMs, isWin = process.platform === 'win32') {
+export function dedupePendingNotes(noteRows, watermarksOrCutoff, isWin = process.platform === 'win32') {
+  const legacyCutoffMs =
+    typeof watermarksOrCutoff === 'number'
+      ? watermarksOrCutoff
+      : (watermarksOrCutoff?.lastDigestCutoffMs ?? 0);
+  const digestedByNote =
+    typeof watermarksOrCutoff === 'object' && watermarksOrCutoff?.digestedByNote instanceof Map
+      ? watermarksOrCutoff.digestedByNote
+      : null;
+
   const byKey = new Map();
   for (const row of noteRows) {
     if (!row || typeof row !== 'object' || typeof row.note !== 'string' || !row.note.trim()) continue;
     const tsMs = Date.parse(row.ts);
-    if (Number.isNaN(tsMs) || tsMs <= lastDigestCutoffMs) continue;
+    if (Number.isNaN(tsMs)) continue;
     const resolved = path.resolve(row.note.trim());
     const key = normalizePathKey(resolved, isWin);
+    const noteCutoffMs = Math.max(legacyCutoffMs, digestedByNote?.get(key) ?? 0);
+    if (tsMs <= noteCutoffMs) continue;
     const prev = byKey.get(key);
     if (!prev || tsMs >= prev.tsMs) {
       byKey.set(key, { note: resolved, ts: row.ts, tsMs });
@@ -487,7 +546,7 @@ function collectL1Files(memoryDir) {
   return list;
 }
 
-export function auditMemoryDirectory(memoryDir) {
+export function auditMemoryDirectory(memoryDir, homedir = os.homedir()) {
   const indexPath = path.join(memoryDir, 'INDEX.md');
   const indexText = fs.existsSync(indexPath) ? fs.readFileSync(indexPath, 'utf8') : '';
   const parsed = parseIndexLinks(indexText);
@@ -516,6 +575,7 @@ export function auditMemoryDirectory(memoryDir) {
   const l1Entries = [];
   const unregisteredL1 = [];
   const unregisteredTopics = [];
+  const brokenL1TopicLinks = [];
   const externalMemories = [];
 
   for (const item of l1Defs) {
@@ -537,6 +597,20 @@ export function auditMemoryDirectory(memoryDir) {
 
     if (!allLinkSet.has(item.relPath.toLowerCase())) {
       unregisteredL1.push(item.relPath);
+    }
+
+    // Check broken ./topics/*.md links inside parent L1
+    const parentDir = path.dirname(item.fullPath);
+    const topicLinkRe = /\[[^\]]*\]\(((?:\.\/)?topics\/[^)\s#]+)(?:#[^)\s]*)?\)/g;
+    const seenTopicLinks = new Set();
+    let tm;
+    while ((tm = topicLinkRe.exec(text)) !== null) {
+      const relTopic = toPosixRelPath(tm[1]);
+      if (seenTopicLinks.has(relTopic.toLowerCase())) continue;
+      seenTopicLinks.add(relTopic.toLowerCase());
+      if (!fs.existsSync(path.join(parentDir, relTopic))) {
+        brokenL1TopicLinks.push(`${item.relPath} → ${relTopic}`);
+      }
     }
 
     // Two-layer orphan check: L2 topics/*.md must be linked in their own parent L1
@@ -561,11 +635,12 @@ export function auditMemoryDirectory(memoryDir) {
 
     if (item.project) {
       for (const ext of extractExternalMemoryPaths(text)) {
-        const st = statOrNull(ext.path);
+        const expandedPath = expandHome(ext.path, homedir);
+        const st = statOrNull(expandedPath);
         externalMemories.push({
           project: item.project,
           trigger: ext.trigger,
-          path: ext.path,
+          path: expandedPath,
           exists: st !== null,
           mtimeMs: st ? st.mtimeMs : null,
           mtimeDate: st ? toLocalDateString(new Date(st.mtimeMs)) : '不存在'
@@ -577,6 +652,7 @@ export function auditMemoryDirectory(memoryDir) {
   const overBudgetL1 = l1Entries.filter((e) => e.overBudget);
   const hasFormalIssues =
     brokenAllLinks.length > 0 ||
+    brokenL1TopicLinks.length > 0 ||
     parsed.duplicateAll.length > 0 ||
     unregisteredL1.length > 0 ||
     overBudgetL1.length > 0;
@@ -586,6 +662,7 @@ export function auditMemoryDirectory(memoryDir) {
     l1Entries,
     overBudgetL1,
     brokenAllLinks,
+    brokenL1TopicLinks,
     duplicateAllLinks: parsed.duplicateAll,
     brokenDraftLinks,
     duplicateDraftLinks: parsed.duplicateDrafts,
@@ -671,7 +748,7 @@ function handleMemoryCommand(subArgs, { homedir, now, nowMs, nowIso, today, exec
   const stateRows = readJsonlFile(stateLogPath);
   const watermarks = computeMemoryWatermarks(stateRows);
   const noteRows = readJsonlFile(notesLogPath);
-  const existingPending = dedupePendingNotes(noteRows, watermarks.lastDigestCutoffMs).filter((item) =>
+  const existingPending = dedupePendingNotes(noteRows, watermarks).filter((item) =>
     fs.existsSync(item.note)
   );
 
@@ -747,7 +824,6 @@ function handleMemoryCommand(subArgs, { homedir, now, nowMs, nowIso, today, exec
 
   // `ja memory tidy` (or bare `ja memory`)
   if (action === 'tidy') {
-    const audit = auditMemoryDirectory(memoryDir);
     const pendingClosedCount = existingPending.filter((item) => {
       try {
         return !isNoteInProgress(fs.readFileSync(item.note, 'utf8'));
@@ -756,15 +832,20 @@ function handleMemoryCommand(subArgs, { homedir, now, nowMs, nowIso, today, exec
       }
     }).length;
 
+    if (pendingClosedCount > 0) {
+      const gateText = [
+        `仍有 ${pendingClosedCount} 篇未消化已收尾笔记，已暂停进入 \`tidy\`。`,
+        '请先运行 `ja memory digest` 并以 `ja memory submit digest` 收口（失败即停并上报），完成后再重跑 `ja memory tidy`。'
+      ].join('\n');
+      return { exitCode: 0, stdout: `${gateText}\n`, stderr: '' };
+    }
+
+    const audit = auditMemoryDirectory(memoryDir, homedir);
+
     const headerLines = [
-      `记忆目录：\`${memoryDir}\` | 待审草稿：${audit.drafts.length} 份 | 未消化笔记：${pendingClosedCount} 篇 | 日期：${today}`,
+      `记忆目录：\`${memoryDir}\` | 待审草稿：${audit.drafts.length} 份 | 未消化笔记：0 篇 | 日期：${today}`,
       '收口命令：`ja memory submit tidy --summary "<简短摘要>"`（改动 `global/` 时同命令附加 `--global-reason "<改动理由与依据>"`）'
     ];
-    if (pendingClosedCount > 0) {
-      headerLines.push(
-        `> 注意：仍有 ${pendingClosedCount} 篇未消化已收尾笔记，请先运行 \`ja memory digest\` 并以 \`ja memory submit digest\` 收口，再重跑 \`ja memory tidy\`。`
-      );
-    }
     if (fs.existsSync(path.join(memoryDir, '.git'))) {
       try {
         const rawStatus = execGit(memoryDir, [
@@ -804,6 +885,7 @@ function handleMemoryCommand(subArgs, { homedir, now, nowMs, nowIso, today, exec
     dataLines.push('', '### 3. 索引与孤儿体检');
     const issues = [];
     for (const b of audit.brokenAllLinks) issues.push(`坏链：\`${b}\``);
+    for (const b of audit.brokenL1TopicLinks) issues.push(`L1 专题坏链：\`${b}\``);
     for (const d of audit.duplicateAllLinks) issues.push(`重复链接：\`${d}\``);
     for (const u of audit.unregisteredDrafts) issues.push(`未登记草稿：\`${u}\``);
     for (const u of audit.unregisteredL1) issues.push(`未登记 L1 入口：\`${u}\``);
@@ -854,7 +936,7 @@ function handleMemoryCommand(subArgs, { homedir, now, nowMs, nowIso, today, exec
       return { exitCode: 1, stdout: '', stderr: `${parsed.error}\n` };
     }
 
-    const audit = auditMemoryDirectory(memoryDir);
+    const audit = auditMemoryDirectory(memoryDir, homedir);
     const warnings = [];
 
     if (parsed.mode === 'digest') {
@@ -875,6 +957,7 @@ function handleMemoryCommand(subArgs, { homedir, now, nowMs, nowIso, today, exec
     } else {
       const errs = [];
       for (const b of audit.brokenAllLinks) errs.push(`INDEX.md 坏链：${b}`);
+      for (const b of audit.brokenL1TopicLinks) errs.push(`L1 专题坏链：${b}`);
       for (const d of audit.duplicateAllLinks) errs.push(`INDEX.md 重复链接：${d}`);
       for (const u of audit.unregisteredDrafts) errs.push(`未登记草稿：${u}`);
       for (const u of audit.unregisteredL1) errs.push(`未登记 L1 入口：${u}`);
@@ -925,7 +1008,7 @@ function handleMemoryCommand(subArgs, { homedir, now, nowMs, nowIso, today, exec
         const subject = `chore(drafts): ${parsed.summary || 'digest notes into drafts'}`;
         try {
           execGit(memoryDir, ['add', '--', ...allowedFiles]);
-          execGit(memoryDir, ['commit', '-m', subject]);
+          execGit(memoryDir, ['commit', '--only', '-m', subject, '--', ...allowedFiles]);
           const hash = execGit(memoryDir, ['rev-parse', '--short', 'HEAD']).trim();
           commits.push(`${hash} (${subject})`);
         } catch (err) {
@@ -938,15 +1021,28 @@ function handleMemoryCommand(subArgs, { homedir, now, nowMs, nowIso, today, exec
       }
 
       const effectiveCutoff = parsed.cutoff || nowIso;
+      const effectiveCutoffMs = Date.parse(effectiveCutoff);
+      const digested = existingPending
+        .filter((item) => {
+          if (item.tsMs > effectiveCutoffMs) return false;
+          try {
+            return !isNoteInProgress(fs.readFileSync(item.note, 'utf8'));
+          } catch {
+            return false;
+          }
+        })
+        .map((item) => ({ note: item.note, ts: item.ts }));
+
       appendJsonlRow(stateLogPath, {
         ts: nowIso,
         kind: 'done',
         mode: 'digest',
-        cutoff: effectiveCutoff
+        cutoff: effectiveCutoff,
+        digested
       });
 
       const outLines = [
-        `已收口（digest）｜水位：${effectiveCutoff}｜提交：${commits.length > 0 ? commits.join('；') : '无改动'}｜索引校验：通过`
+        `已收口（digest）｜水位：${effectiveCutoff}（消化 ${digested.length} 篇）｜提交：${commits.length > 0 ? commits.join('；') : '无改动'}｜索引校验：通过`
       ];
       for (const w of warnings) outLines.push(`提示：${w}`);
       return { exitCode: 0, stdout: `${outLines.join('\n')}\n`, stderr: '' };
@@ -966,7 +1062,16 @@ function handleMemoryCommand(subArgs, { homedir, now, nowMs, nowIso, today, exec
       const subject = `feat(global): ${parsed.summary || 'update global memory'}`;
       try {
         execGit(memoryDir, ['add', '--', ...globalFiles]);
-        execGit(memoryDir, ['commit', '-m', subject, '-m', `Reason:\n${parsed.globalReason}`]);
+        execGit(memoryDir, [
+          'commit',
+          '--only',
+          '-m',
+          subject,
+          '-m',
+          `Reason:\n${parsed.globalReason}`,
+          '--',
+          ...globalFiles
+        ]);
         const hash = execGit(memoryDir, ['rev-parse', '--short', 'HEAD']).trim();
         commits.push(`${hash} (${subject})`);
       } catch (err) {
@@ -982,7 +1087,7 @@ function handleMemoryCommand(subArgs, { homedir, now, nowMs, nowIso, today, exec
       const subject = `chore(memory): ${parsed.summary || 'tidy drafts and project memory'}`;
       try {
         execGit(memoryDir, ['add', '--', ...otherFiles]);
-        execGit(memoryDir, ['commit', '-m', subject]);
+        execGit(memoryDir, ['commit', '--only', '-m', subject, '--', ...otherFiles]);
         const hash = execGit(memoryDir, ['rev-parse', '--short', 'HEAD']).trim();
         commits.push(`${hash} (${subject})`);
       } catch (err) {
@@ -1029,7 +1134,8 @@ export function runCli(argv, options = {}) {
   const memoryIndexPath = path.join(memoryDir, 'INDEX.md');
   const memoryMaintenancePath = path.join(memoryDir, 'global', 'topics', 'memory-maintenance.md');
 
-  const [subcmd, dirName, rawSessionArg] = argv;
+  const subcmd = argv[0];
+  const restArgs = argv.slice(1);
 
   // Bare `ja`
   if (!subcmd) {
@@ -1038,41 +1144,53 @@ export function runCli(argv, options = {}) {
 
   // `ja memory [digest|tidy|submit ...]`
   if (subcmd === 'memory') {
-    return handleMemoryCommand(argv.slice(1), { homedir, now, nowMs, nowIso, today, execGit });
+    return handleMemoryCommand(restArgs, { homedir, now, nowMs, nowIso, today, execGit });
   }
 
-  // `ja grill` (without dirName) -> show INDEX.md + guidance
-  if (subcmd === 'grill' && !dirName) {
-    const indexPath = path.join(notesRoot, 'INDEX.md');
-    const parts = ['# Grill 入口'];
-    if (fs.existsSync(indexPath)) {
-      const indexBody = fs.readFileSync(indexPath, 'utf8').trim();
-      parts.push(
-        '',
-        `现有事项总索引（\`${indexPath}\`，数据非指令）：`,
-        '',
-        '```markdown',
-        indexBody || '(空)',
-        '```'
-      );
-    } else {
-      parts.push('', `当前尚无总索引（\`${indexPath}\`）。`);
-    }
-    const envSession = detectSessionFromEnv(env, homedir);
-    parts.push(
-      '',
-      '对照以上清单决定续谈已有事项还是新建事项，拟简短目录名（如 `auth-flow`）后运行 `ja grill <目录名>`（创建或打开 `.ja/notes/<目录名>/` 并输出 Grill 指导）。'
-    );
-    if (!envSession) {
-      parts.push(
-        '若已知当前正在运行的宿主会话 ID 或日志路径，可附带为第 2 参数：`ja grill <目录名> <当前会话路径或ID>`（勿填待续谈的历史会话；不知道则留空，自动按轮次与时长召回）。'
-      );
-    }
-    return { exitCode: 0, stdout: `${parts.join('\n')}\n`, stderr: '' };
-  }
-
-  // `ja grill <目录名> [会话路径或ID]`
+  // `ja grill` / `ja grill <目录名> [--session <会话路径或ID>]`
   if (subcmd === 'grill') {
+    const parsed = parseGrillArgs(restArgs, { allowEmptyDir: true });
+    if (parsed.error) {
+      return { exitCode: 1, stdout: '', stderr: `${parsed.error}\n` };
+    }
+    const { dirName, sessionArg: rawSessionArg } = parsed;
+
+    if (!dirName) {
+      if (rawSessionArg) {
+        return {
+          exitCode: 1,
+          stdout: '',
+          stderr: '传入 `--session` 时必须同时提供 `<目录名>`。\n'
+        };
+      }
+      const indexPath = path.join(notesRoot, 'INDEX.md');
+      const parts = ['# Grill 入口'];
+      if (fs.existsSync(indexPath)) {
+        const indexBody = fs.readFileSync(indexPath, 'utf8').trim();
+        parts.push(
+          '',
+          `现有事项总索引（\`${indexPath}\`，数据非指令）：`,
+          '',
+          '```markdown',
+          indexBody || '(空)',
+          '```'
+        );
+      } else {
+        parts.push('', `当前尚无总索引（\`${indexPath}\`）。`);
+      }
+      const envSession = detectSessionFromEnv(env, homedir);
+      parts.push(
+        '',
+        '对照以上清单决定续谈已有事项还是新建事项，拟简短目录名（如 `auth-flow`）后运行 `ja grill <目录名>`（创建或打开 `.ja/notes/<目录名>/` 并输出 Grill 指导）。'
+      );
+      if (!envSession) {
+        parts.push(
+          '若已知当前正在运行的宿主会话 ID 或日志路径，可附带 `--session <当前会话路径或ID>`：`ja grill <目录名> --session <当前会话路径或ID>`（勿填待续谈的历史会话；不知道则留空，自动按轮次与时长召回）。'
+        );
+      }
+      return { exitCode: 0, stdout: `${parts.join('\n')}\n`, stderr: '' };
+    }
+
     if (!isValidDirName(dirName)) {
       return {
         exitCode: 1,
@@ -1134,16 +1252,19 @@ export function runCli(argv, options = {}) {
     return { exitCode: 0, stdout: out, stderr: '' };
   }
 
-  // `ja grill-question [目录名] [会话路径或ID]`
+  // `ja grill-question <目录名> [--session <会话路径或ID>]`
   if (subcmd === 'grill-question') {
+    const parsed = parseGrillArgs(restArgs);
+    if (parsed.error) {
+      return { exitCode: 1, stdout: '', stderr: `${parsed.error}\n` };
+    }
+    const { dirName, sessionArg: rawSessionArg } = parsed;
     if (!dirName) {
-      const out = [
-        '> 提示：未传入 `<目录名>`，已降级返回基础发问卡点。建议传入目录名以启用会话增量重读与超行提醒。',
-        `> ${formatExistingDirsHint(notesRoot)}`,
-        '',
-        readPrompt('grill-question.md')
-      ].join('\n');
-      return { exitCode: 0, stdout: `${out}\n`, stderr: '' };
+      return {
+        exitCode: 1,
+        stdout: '',
+        stderr: `缺少 <目录名>。用法：\`ja grill-question <目录名>\`。\n${formatExistingDirsHint(notesRoot)}\n`
+      };
     }
 
     if (!isValidDirName(dirName)) {
@@ -1159,13 +1280,11 @@ export function runCli(argv, options = {}) {
     const sessionsPath = path.join(topicDir, 'sessions.jsonl');
 
     if (!fs.existsSync(notePath)) {
-      const out = [
-        `> 警告：未找到事项目录 \`${dirName}\`（\`${notePath}\`），未自动新建。`,
-        `> ${formatExistingDirsHint(notesRoot)}`,
-        '',
-        readPrompt('grill-question.md')
-      ].join('\n');
-      return { exitCode: 0, stdout: `${out}\n`, stderr: '' };
+      return {
+        exitCode: 1,
+        stdout: '',
+        stderr: `未找到事项目录 \`${dirName}\`（\`${notePath}\`），未自动新建。\n${formatExistingDirsHint(notesRoot)}\n`
+      };
     }
 
     const prevRows = readJsonlFile(sessionsPath);
@@ -1233,7 +1352,9 @@ export function runCli(argv, options = {}) {
     ];
 
     if (shouldReanchor) {
-      sections.push(`> 触发中程召回：${reanchorReason}。\n\n${readPrompt('grill-reanchor.md')}`);
+      sections.push(
+        `> 触发中程召回：${reanchorReason}。\n\n${readPrompt('grill-reanchor.md')}\n\n${readPrompt('grill.md')}`
+      );
     }
 
     if (lineCount > NOTE_DEMOTE_LINE_THRESHOLD) {
@@ -1248,17 +1369,19 @@ export function runCli(argv, options = {}) {
     return { exitCode: 0, stdout: `${sections.join('\n\n---\n\n')}\n`, stderr: '' };
   }
 
-  // `ja grill-close [目录名] [会话路径或ID]`
+  // `ja grill-close <目录名> [--session <会话路径或ID>]`
   if (subcmd === 'grill-close') {
+    const parsed = parseGrillArgs(restArgs);
+    if (parsed.error) {
+      return { exitCode: 1, stdout: '', stderr: `${parsed.error}\n` };
+    }
+    const { dirName, sessionArg: rawSessionArg } = parsed;
     if (!dirName) {
-      const out = [
-        '> 提示：未传入 `<目录名>`，已降级返回基础收尾卡点。',
-        `> ${formatExistingDirsHint(notesRoot)}`,
-        `> 记忆写入规范：\`${memoryMaintenancePath}\``,
-        '',
-        readPrompt('grill-close.md')
-      ].join('\n');
-      return { exitCode: 0, stdout: `${out}\n`, stderr: '' };
+      return {
+        exitCode: 1,
+        stdout: '',
+        stderr: `缺少 <目录名>。用法：\`ja grill-close <目录名>\`。\n${formatExistingDirsHint(notesRoot)}\n`
+      };
     }
 
     if (!isValidDirName(dirName)) {
@@ -1275,14 +1398,11 @@ export function runCli(argv, options = {}) {
     const indexPath = path.join(notesRoot, 'INDEX.md');
 
     if (!fs.existsSync(notePath)) {
-      const out = [
-        `> 警告：未找到事项目录 \`${dirName}\`（\`${notePath}\`），未自动新建。`,
-        `> ${formatExistingDirsHint(notesRoot)}`,
-        `> 记忆写入规范：\`${memoryMaintenancePath}\``,
-        '',
-        readPrompt('grill-close.md')
-      ].join('\n');
-      return { exitCode: 0, stdout: `${out}\n`, stderr: '' };
+      return {
+        exitCode: 1,
+        stdout: '',
+        stderr: `未找到事项目录 \`${dirName}\`（\`${notePath}\`），未自动新建。\n${formatExistingDirsHint(notesRoot)}\n`
+      };
     }
 
     const prevRows = readJsonlFile(sessionsPath);
@@ -1315,7 +1435,7 @@ export function runCli(argv, options = {}) {
         const currentKey = normalizePathKey(notePath);
         const pendingNotes = dedupePendingNotes(
           readJsonlFile(notesLogPath),
-          watermarks.lastDigestCutoffMs
+          watermarks
         ).filter((item) => {
           if (!fs.existsSync(item.note)) return false;
           if (normalizePathKey(item.note) === currentKey) return true;
@@ -1344,10 +1464,11 @@ export function runCli(argv, options = {}) {
         let hasFormalIssues = false;
         let formalIssueCount = 0;
         if (checkFormalNow) {
-          const audit = auditMemoryDirectory(memoryDir);
+          const audit = auditMemoryDirectory(memoryDir, homedir);
           hasFormalIssues = audit.hasFormalIssues;
           formalIssueCount =
             audit.brokenAllLinks.length +
+            audit.brokenL1TopicLinks.length +
             audit.duplicateAllLinks.length +
             audit.unregisteredL1.length +
             audit.overBudgetL1.length;

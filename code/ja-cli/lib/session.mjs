@@ -78,7 +78,12 @@ export function extractContextTokens(filePath) {
   const lines = text.split(/\r?\n/);
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     const line = lines[i];
-    if (!line || (!line.includes('usage') && !line.includes('token_count'))) continue;
+    if (
+      !line ||
+      (!line.includes('usage') && !line.includes('token_count') && !line.includes('input_tokens'))
+    ) {
+      continue;
+    }
     let obj;
     try {
       obj = JSON.parse(line);
@@ -86,6 +91,12 @@ export function extractContextTokens(filePath) {
       continue;
     }
     if (!obj || typeof obj !== 'object') continue;
+
+    // Antigravity: top-level PLANNER_RESPONSE (input_tokens excludes cache_read_tokens)
+    if (typeof obj.input_tokens === 'number') {
+      const ctx = (Number(obj.input_tokens) || 0) + (Number(obj.cache_read_tokens) || 0);
+      if (ctx > 0) return ctx;
+    }
 
     // Claude Code: assistant message.usage (input_tokens excludes cache tokens)
     if (obj.type === 'assistant' && obj.message && obj.message.model !== '<synthetic>') {
@@ -118,7 +129,7 @@ export function extractContextTokens(filePath) {
   return null;
 }
 
-function expandHome(rawPath, homedir) {
+export function expandHome(rawPath, homedir) {
   if (!rawPath) return rawPath;
   if (rawPath === '~') return homedir;
   if (rawPath.startsWith('~/') || rawPath.startsWith('~\\')) {
@@ -363,15 +374,16 @@ export function evaluateReanchor({
   }
 
   let progressText;
-  if (hasTokenAnchor && currentTokens >= anchor.tokens) {
+  if (hasTokenAnchor && currentTokens > anchor.tokens) {
     progressText = `距上次校准：+${Math.round((currentTokens - anchor.tokens) / 1000)}k / ${Math.round(CONTEXT_TOKEN_REANCHOR_DELTA / 1000)}k tokens`;
-  } else if (hasByteAnchor && currentBytes > anchor.bytes) {
+  } else if (!hasTokenAnchor && hasByteAnchor && currentBytes > anchor.bytes) {
     const thrKb = /\.zstd?$/i.test(sessionPath)
       ? Math.round(ZSTD_LOG_REANCHOR_BYTES / 1024)
       : Math.round(RAW_LOG_REANCHOR_BYTES / 1024);
     progressText = `距上次校准：+${Math.round((currentBytes - anchor.bytes) / 1024)} / ${thrKb} KB`;
   } else {
-    progressText = `距上次校准：第 ${roundsSinceAnchor + 1}/${FALLBACK_REANCHOR_ROUNDS} 轮`;
+    const displayRound = Math.min(roundsSinceAnchor + 1, FALLBACK_REANCHOR_ROUNDS);
+    progressText = `距上次校准：第 ${displayRound}/${FALLBACK_REANCHOR_ROUNDS} 轮`;
   }
 
   return {
