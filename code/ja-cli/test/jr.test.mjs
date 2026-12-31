@@ -760,3 +760,250 @@ test('Antigravity PLANNER_RESPONSE token extraction avoids 100 KB byte false pos
   assert.equal(d5.exitCode, 0);
   assert.match(d5.stdout, /【中程召回：会话上下文已增长 55k tokens/);
 });
+
+test('extra positional args report exact extraneous tokens while 0-positional keeps usage-only error', () => {
+  const cwd = makeTempDir();
+  const extraPr = runJrCli(['pr', 'https://github.com/org/repo/pull/398', '/ja'], { cwd, env: {} });
+  assert.equal(extraPr.exitCode, 1);
+  assert.match(extraPr.stderr, /收到多余位置参数 "\/ja"/);
+  assert.match(extraPr.stderr, /用法：jr pr/);
+
+  const extraLocal = runJrCli(['local', 'my-fix', '/ja'], { cwd, env: {} });
+  assert.equal(extraLocal.exitCode, 1);
+  assert.match(extraLocal.stderr, /收到多余位置参数 "\/ja"/);
+
+  const zeroPr = runJrCli(['pr', '--gh-user', '6maple'], { cwd, env: {} });
+  assert.equal(zeroPr.exitCode, 1);
+  assert.doesNotMatch(zeroPr.stderr, /收到多余位置参数/);
+});
+
+test('read-only guidance adapts across PR fresh/delta/locked states, GHES enterprise token, local vs design, and close gh_user persistence', () => {
+  const cwd = makeTempDir();
+  let baseSha = '1111111111111111111111111111111111111111';
+  let headSha = 'aaaaaaa111111111111111111111111111111111';
+  const ghesUrl = 'https://git.corp.example/TeamA/app/pull/7';
+  const ghesId = 'git.corp.example-teama-app-pr-7';
+  const observedEnvs = [];
+
+  const ghesExec = (args, { env: childEnv }) => {
+    if (args[0] === '--version') return { status: 0, stdout: 'gh 2.94.0', stderr: '' };
+    if (args[0] === 'auth' && args[1] === 'status') {
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          hosts: {
+            'git.corp.example': [{ state: 'success', active: true, login: 'corpuser' }]
+          }
+        }),
+        stderr: ''
+      };
+    }
+    if (args[0] === 'auth' && args[1] === 'token') {
+      return { status: 0, stdout: 'ent_tok_123\n', stderr: '' };
+    }
+    if (args[0] === 'pr' && args[1] === 'view') {
+      observedEnvs.push({
+        ghToken: childEnv.GH_TOKEN,
+        ghEntToken: childEnv.GH_ENTERPRISE_TOKEN,
+        githubEntToken: childEnv.GITHUB_ENTERPRISE_TOKEN
+      });
+      if (childEnv.GH_ENTERPRISE_TOKEN === 'ent_tok_123' && childEnv.GITHUB_ENTERPRISE_TOKEN === undefined) {
+        return {
+          status: 0,
+          stdout: makeFakePrJson({
+            url: ghesUrl,
+            number: 7,
+            baseRefOid: baseSha,
+            headRefOid: headSha
+          }),
+          stderr: ''
+        };
+      }
+      return { status: 1, stdout: '', stderr: '404 Not Found' };
+    }
+    return { status: 1, stdout: '', stderr: 'unexpected' };
+  };
+
+  // 1. GHES fresh PR: uses GH_ENTERPRISE_TOKEN, prints account BEFORE read-only hint, includes Remove-Item cleanup
+  const p1 = runJrCli(['pr', ghesUrl], {
+    cwd,
+    env: { GITHUB_ENTERPRISE_TOKEN: 'stale_ent' },
+    execGh: ghesExec
+  });
+  assert.equal(p1.exitCode, 0);
+  assert.equal(observedEnvs.some((e) => e.ghEntToken === 'ent_tok_123' && e.githubEntToken === undefined), true);
+  assert.match(p1.stdout, /GH_ENTERPRISE_TOKEN/);
+  assert.match(p1.stdout, /Remove-Item Env:GH_ENTERPRISE_TOKEN/);
+  assert.match(p1.stdout, /- 只读取证：`jr` 不拉取代码；查差异用 `gh pr diff 7 -R git\.corp\.example\/TeamA\/app`/);
+  assert.ok(
+    p1.stdout.indexOf('命中 GitHub 账号') < p1.stdout.indexOf('- 只读取证：'),
+    'gh account hint must appear before read-only gh command'
+  );
+
+  // 2. `jr dig` surfaces non-default gh account + non-github.com host
+  const d1 = runJrCli(['dig', ghesId], { cwd, env: {}, execGh: ghesExec });
+  assert.equal(d1.exitCode, 0);
+  assert.match(d1.stdout, /gh 账号：`corpuser` \(git\.corp\.example\)/);
+
+  // 3. Remote advances base & head mid-dig -> State B locked SHA prints locked base & compare command, and subsequent `jr dig` surfaces locked SHA warning!
+  baseSha = '2222222222222222222222222222222222222222';
+  headSha = 'bbbbbbb222222222222222222222222222222222';
+  const pLocked = runJrCli(['pr', ghesUrl], { cwd, env: {}, execGh: ghesExec });
+  assert.equal(pLocked.exitCode, 0);
+  assert.match(pLocked.stdout, /- 本轮锁定基线：`main`（`1111111111111111111111111111111111111111`）/);
+  assert.match(
+    pLocked.stdout,
+    /gh api --hostname git\.corp\.example -H "Accept: application\/vnd\.github\.v3\.diff" repos\/TeamA\/app\/compare\/1111111111111111111111111111111111111111\.\.\.aaaaaaa111111111111111111111111111111111/
+  );
+
+  const d2Locked = runJrCli(['dig', ghesId], { cwd, env: {}, execGh: ghesExec });
+  assert.equal(d2Locked.exitCode, 0);
+  assert.match(d2Locked.stdout, /锁定基准：`aaaaaaa1`（勿用 `gh pr diff`）/);
+
+  // 4. Close Round 1 -> header surfaces gh account; start Round 2 Delta -> compare hint + fallback; State B dig>0 resume preserves Delta compare & 上次已审 SHA!
+  const c1 = runJrCli(['close', ghesId], { cwd, env: {}, execGh: ghesExec });
+  assert.equal(c1.exitCode, 0);
+  assert.match(c1.stdout, /gh 账号：`corpuser` \(git\.corp\.example\)/);
+
+  const pDelta = runJrCli(['pr', ghesUrl], { cwd, env: {}, execGh: ghesExec });
+  assert.equal(pDelta.exitCode, 0);
+  assert.match(
+    pDelta.stdout,
+    /compare\/aaaaaaa111111111111111111111111111111111\.\.\.bbbbbbb222222222222222222222222222222222/
+  );
+  assert.match(pDelta.stdout, /406/);
+
+  assert.equal(runJrCli(['dig', ghesId], { cwd, env: {}, execGh: ghesExec }).exitCode, 0);
+  const pDeltaPostDigResume = runJrCli(['pr', ghesUrl], { cwd, env: {}, execGh: ghesExec });
+  assert.equal(pDeltaPostDigResume.exitCode, 0);
+  assert.match(pDeltaPostDigResume.stdout, /上次已审 SHA：`aaaaaaa111111111111111111111111111111111`/);
+  assert.match(
+    pDeltaPostDigResume.stdout,
+    /compare\/aaaaaaa111111111111111111111111111111111\.\.\.bbbbbbb222222222222222222222222222222222/
+  );
+
+  // 5. `jr local` emits `- 只读取证：` with `git status -sb` during map, omits it after `dig`; `jr design` never emits `git status -sb`
+  const neverGh = () => {
+    throw new Error('no gh');
+  };
+  const lMap = runJrCli(['local', 'loc-check'], { cwd, env: {}, execGh: neverGh });
+  assert.equal(lMap.exitCode, 0);
+  assert.match(lMap.stdout, /- 只读取证：先在目标仓运行 `git status -sb`/);
+
+  assert.equal(runJrCli(['dig', 'loc-check'], { cwd, env: {}, execGh: neverGh }).exitCode, 0);
+  const lPostDig = runJrCli(['local', 'loc-check'], { cwd, env: {}, execGh: neverGh });
+  assert.equal(lPostDig.exitCode, 0);
+  assert.doesNotMatch(lPostDig.stdout, /- 只读取证：/);
+
+  const des = runJrCli(['design', 'des-check'], { cwd, env: {}, execGh: neverGh });
+  assert.equal(des.exitCode, 0);
+  assert.doesNotMatch(des.stdout, /git status -sb/);
+
+  // 6. `jr close` persists newly-matched `ghRes.matchedGhUser` when `savedGhUser` was null
+  let defaultWorksOnClose = true;
+  const switchOnCloseExec = (args, { env: childEnv }) => {
+    if (args[0] === '--version') return { status: 0, stdout: 'gh 2.94.0', stderr: '' };
+    if (args[0] === 'auth' && args[1] === 'status') {
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          hosts: { 'github.com': [{ state: 'success', active: false, login: 'backup-user' }] }
+        }),
+        stderr: ''
+      };
+    }
+    if (args[0] === 'auth' && args[1] === 'token') return { status: 0, stdout: 'tok_backup\n', stderr: '' };
+    if (args[0] === 'pr' && args[1] === 'view') {
+      if (defaultWorksOnClose || childEnv.GH_TOKEN === 'tok_backup') {
+        return {
+          status: 0,
+          stdout: makeFakePrJson({ url: 'https://github.com/org/switch/pull/12', number: 12 }),
+          stderr: ''
+        };
+      }
+      return { status: 1, stdout: '', stderr: '404' };
+    }
+    return { status: 1, stdout: '', stderr: 'unexpected' };
+  };
+
+  assert.equal(runJrCli(['pr', 'https://github.com/org/switch/pull/12'], { cwd, env: {}, execGh: switchOnCloseExec }).exitCode, 0);
+  assert.equal(runJrCli(['dig', 'org-switch-pr-12'], { cwd, env: {}, execGh: switchOnCloseExec }).exitCode, 0);
+  defaultWorksOnClose = false;
+  const closeSwitched = runJrCli(['close', 'org-switch-pr-12'], { cwd, env: {}, execGh: switchOnCloseExec });
+  assert.equal(closeSwitched.exitCode, 0);
+  assert.match(closeSwitched.stdout, /gh 账号：`backup-user`/);
+  const closeRow = JSON.parse(
+    fs
+      .readFileSync(path.join(cwd, '.ja', 'reviews', 'org-switch-pr-12', 'sessions.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .at(-1)
+  );
+  assert.equal(closeRow.gh_user, 'backup-user');
+
+  // 7. Failed explicit `--gh-user` on `jr close` graceful degradation must NOT persist the bad user or print it in header
+  const badUserCloseExec = (args) => {
+    if (args[0] === '--version') return { status: 0, stdout: 'gh 2.94.0', stderr: '' };
+    if (args[0] === 'auth' && args[1] === 'token') return { status: 1, stdout: '', stderr: 'no token for ghost' };
+    return {
+      status: 0,
+      stdout: makeFakePrJson({ url: 'https://github.com/org/degrade/pull/13', number: 13 }),
+      stderr: ''
+    };
+  };
+  assert.equal(runJrCli(['pr', 'https://github.com/org/degrade/pull/13'], { cwd, env: {}, execGh: badUserCloseExec }).exitCode, 0);
+  assert.equal(runJrCli(['dig', 'org-degrade-pr-13'], { cwd, env: {}, execGh: badUserCloseExec }).exitCode, 0);
+  const badClose = runJrCli(['close', 'org-degrade-pr-13', '--gh-user', 'ghost'], {
+    cwd,
+    env: {},
+    execGh: badUserCloseExec
+  });
+  assert.equal(badClose.exitCode, 0);
+  assert.match(badClose.stdout, /【远端最新状态复验未成功】/);
+  assert.doesNotMatch(badClose.stdout, /gh 账号：`ghost`/);
+  const badCloseRow = JSON.parse(
+    fs
+      .readFileSync(path.join(cwd, '.ja', 'reviews', 'org-degrade-pr-13', 'sessions.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .at(-1)
+  );
+  assert.equal(badCloseRow.gh_user, null);
+
+  // 8. Round 2 succeeding via default auth (`gh_user: null`) must NOT resurrect Round 1's `gh_user` in `jr dig` header
+  let round2DefaultOk = false;
+  let round2Sha = 'aaaaaaa111111111111111111111111111111111';
+  const crossRoundExec = (args, { env: childEnv }) => {
+    if (args[0] === '--version') return { status: 0, stdout: 'gh 2.94.0', stderr: '' };
+    if (args[0] === 'auth' && args[1] === 'status') {
+      return {
+        status: 0,
+        stdout: JSON.stringify({ hosts: { 'github.com': [{ state: 'success', active: true, login: 'olduser' }] } }),
+        stderr: ''
+      };
+    }
+    if (args[0] === 'auth' && args[1] === 'token') return { status: 0, stdout: 'tok_old\n', stderr: '' };
+    if (args[0] === 'pr' && args[1] === 'view') {
+      if (round2DefaultOk || childEnv.GH_TOKEN === 'tok_old') {
+        return {
+          status: 0,
+          stdout: makeFakePrJson({ url: 'https://github.com/org/cross/pull/14', number: 14, headRefOid: round2Sha }),
+          stderr: ''
+        };
+      }
+      return { status: 1, stdout: '', stderr: '404' };
+    }
+    return { status: 1, stdout: '', stderr: 'unexpected' };
+  };
+  assert.equal(runJrCli(['pr', '14'], { cwd, env: {}, execGh: crossRoundExec }).exitCode, 0);
+  const digR1 = runJrCli(['dig', 'org-cross-pr-14'], { cwd, env: {}, execGh: crossRoundExec });
+  assert.match(digR1.stdout, /gh 账号：`olduser`/);
+  assert.equal(runJrCli(['close', 'org-cross-pr-14'], { cwd, env: {}, execGh: crossRoundExec }).exitCode, 0);
+
+  round2DefaultOk = true;
+  round2Sha = 'bbbbbbb222222222222222222222222222222222';
+  assert.equal(runJrCli(['pr', '14'], { cwd, env: {}, execGh: crossRoundExec }).exitCode, 0);
+  const digR2 = runJrCli(['dig', 'org-cross-pr-14'], { cwd, env: {}, execGh: crossRoundExec });
+  assert.equal(digR2.exitCode, 0);
+  assert.doesNotMatch(digR2.stdout, /gh 账号：`olduser`/);
+});

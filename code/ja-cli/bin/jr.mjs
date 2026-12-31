@@ -253,6 +253,23 @@ function summarizeStderr(res) {
   return oneLine || '未知错误';
 }
 
+function ghTokenEnvName(host) {
+  const norm = (host || 'github.com').toLowerCase();
+  if (norm === 'github.com' || norm === 'github.localhost' || norm.endsWith('.ghe.com')) {
+    return { primary: 'GH_TOKEN', secondary: 'GITHUB_TOKEN' };
+  }
+  return { primary: 'GH_ENTERPRISE_TOKEN', secondary: 'GITHUB_ENTERPRISE_TOKEN' };
+}
+
+function formatPositionalError(positionals, usageLine, extraHint = '') {
+  const extraPrefix =
+    positionals.length > 1
+      ? `错误：收到多余位置参数 ${positionals.slice(1).map((x) => `"${x}"`).join('、')}（仅接受 1 个目标参数，请勿透传说明文字或其他 /skill 词）。\n`
+      : '';
+  const suffix = extraHint ? `\n${extraHint}` : '';
+  return `${extraPrefix}${usageLine}${suffix}\n`;
+}
+
 function resolvePrViaGh({ parsed, explicitGhUser, savedGhUser, cwd, env, execGh }) {
   const verRes = execGh(['--version'], { cwd, env, timeoutMs: 5000 });
   if (verRes.error || verRes.status !== 0) {
@@ -277,8 +294,9 @@ function resolvePrViaGh({ parsed, explicitGhUser, savedGhUser, cwd, env, execGh 
   const runViewWithToken = (tokenOrNull) => {
     let childEnv = env;
     if (typeof tokenOrNull === 'string' && tokenOrNull.length > 0) {
-      childEnv = { ...env, GH_TOKEN: tokenOrNull };
-      delete childEnv.GITHUB_TOKEN;
+      const { primary, secondary } = ghTokenEnvName(host);
+      childEnv = { ...env, [primary]: tokenOrNull };
+      delete childEnv[secondary];
     }
     const res = execGh(buildViewArgs(), { cwd, env: childEnv, timeoutMs: 10000 });
     if (res.error || res.status !== 0) {
@@ -579,8 +597,9 @@ function formatExistingReviewsHint(reviewsRoot) {
 
 function formatGhCommandHint(matchedGhUser, host) {
   if (!matchedGhUser) return null;
+  const { primary: tokenEnv } = ghTokenEnvName(host);
   const hostArg = host && host !== 'github.com' ? ` --hostname ${host}` : '';
-  return `命中 GitHub 账号：\`${matchedGhUser}\`（如需手动运行 \`gh\`，请注入对应凭证，如 PowerShell \`$env:GH_TOKEN=(gh auth token${hostArg} --user ${matchedGhUser})\` 或 Bash \`GH_TOKEN=$(gh auth token${hostArg} --user ${matchedGhUser})\`）`;
+  return `命中 GitHub 账号：\`${matchedGhUser}\`（如需手动运行 \`gh\`，请单次注入 \`${tokenEnv}\`：Bash \`${tokenEnv}=$(gh auth token${hostArg} --user ${matchedGhUser}) gh ...\`；PowerShell 赋值 \`$env:${tokenEnv}\` 用后请 \`Remove-Item Env:${tokenEnv}\`）`;
 }
 
 function renderListCommand(reviewsRoot, filterType, env, homedir) {
@@ -660,8 +679,10 @@ export function runJrCli(argv, options = {}) {
       return {
         exitCode: 1,
         stdout: '',
-        stderr:
-          '用法：jr pr <PR编号或完整链接> [--repo <[host/]owner/repo>] [--gh-user <账号>] [--session <路径或ID>] [--force]\n'
+        stderr: formatPositionalError(
+          parsedArgs.positionals,
+          '用法：jr pr <PR编号或完整链接> [--repo <[host/]owner/repo>] [--gh-user <账号>] [--session <路径或ID>] [--force]'
+        )
       };
     }
 
@@ -768,7 +789,9 @@ export function runJrCli(argv, options = {}) {
     const banners = [];
     let promptFile = 'jr-map.md';
     let lockedBaseHeadSha = null;
+    let lockedBaseSha = null;
     let activeDigCount = 0;
+    let isDeltaMode = false;
 
     if (hasNote && currentRoundRows.length > 0) {
       // State B: Unclosed resume
@@ -789,6 +812,7 @@ export function runJrCli(argv, options = {}) {
 
       if (forceFull && digCount === 0) {
         // Explicitly upgrade current unclosed map to full re-review at latest Head
+        isDeltaMode = false;
         promptFile = 'jr-map.md';
         const mapEntry = {
           ts: nowIso,
@@ -824,6 +848,7 @@ export function runJrCli(argv, options = {}) {
         );
       } else if (prData.headRefOid !== roundStartHeadSha && digCount === 0) {
         // Zero sunk dig work -> cleanly advance baseline SHA while preserving delta/force mode
+        isDeltaMode = isDeltaRound;
         promptFile = isDeltaRound ? 'jr-map-delta.md' : 'jr-map.md';
         const mapEntry = {
           ts: nowIso,
@@ -855,6 +880,7 @@ export function runJrCli(argv, options = {}) {
         );
       } else {
         activeDigCount = digCount;
+        isDeltaMode = isDeltaRound;
         appendSessionJsonl(sessionsPath, {
           ts: nowIso,
           cmd: 'pr',
@@ -876,6 +902,7 @@ export function runJrCli(argv, options = {}) {
         });
         if (prData.headRefOid !== roundStartHeadSha) {
           lockedBaseHeadSha = roundStartHeadSha;
+          lockedBaseSha = latestMapRow?.base_sha || prData.baseRefOid;
           promptFile = null;
           banners.push(
             `> 【远端新提交提醒】本轮已完成 ${digCount} 批 \`dig\`（锁定基准 \`${roundStartHeadSha.slice(0, 8)}\`），远端最新已变为 \`${prData.headRefOid.slice(0, 8)}\`。请勿按新 Head 覆盖 \`NOTE.md\`：先读 \`${notePath}\`，若原基准切片均已标 \`- [x]\` 请直接运行 \`jr close ${reviewId}\` 结清本轮（若仍有未核切片则先按原锁定 SHA 完成 \`jr dig ${reviewId}\` 再 \`close\`），结清后再重跑 \`jr pr\` 增量复核新提交。`
@@ -921,6 +948,7 @@ export function runJrCli(argv, options = {}) {
         };
       }
 
+      isDeltaMode = !forceFull;
       promptFile = forceFull ? 'jr-map.md' : 'jr-map-delta.md';
       const mapEntry = {
         ts: nowIso,
@@ -982,24 +1010,39 @@ export function runJrCli(argv, options = {}) {
       `- 评审标识：\`${reviewId}\``,
       `- 审查类型：远端 PR（\`pr\`）`,
       `- PR 链接：${prData.url}`,
-      `- PR 标题：${prData.title}（状态：${prData.state}${prData.isDraft ? ', Draft' : ''}）`,
-      `- 基准分支：\`${prData.baseRefName}\`（\`${prData.baseRefOid}\`）`
+      `- PR 标题：${prData.title}（状态：${prData.state}${prData.isDraft ? ', Draft' : ''}）`
     ];
     if (lockedBaseHeadSha) {
       metaLines.push(
+        `- 本轮锁定基线：\`${prData.baseRefName}\`（\`${lockedBaseSha}\`）`,
         `- 本轮锁定基准 SHA：\`${lockedBaseHeadSha}\`（已完成 ${activeDigCount} 批 dig）`,
         `- 远端最新未审 Head：\`${prData.headRefName}\`（\`${prData.headRefOid}\`，待本轮 close 后增量复核）`
       );
     } else {
-      metaLines.push(`- 当前 Head：\`${prData.headRefName}\`（\`${prData.headRefOid}\`）`);
+      metaLines.push(
+        `- 基准分支：\`${prData.baseRefName}\`（\`${prData.baseRefOid}\`）`,
+        `- 当前 Head：\`${prData.headRefName}\`（\`${prData.headRefOid}\`）`
+      );
     }
-    if (promptFile === 'jr-map-delta.md' && prevCloseRow?.reviewed_sha) {
+    if (isDeltaMode && prevCloseRow?.reviewed_sha) {
       const gapDays = formatDaysSince(prevCloseRow.ts, nowMs);
       const gapStr = gapDays !== null ? `（距上次收尾 ${gapDays} 天）` : '';
       metaLines.push(`- 上次已审 SHA：\`${prevCloseRow.reviewed_sha}\`${gapStr}`);
     }
     const ghHint = formatGhCommandHint(effectiveGhUser, host);
     if (ghHint) metaLines.push(`- ${ghHint}`);
+
+    const repoSpec = host !== 'github.com' ? `${host}/${repo}` : repo;
+    const apiHostArg = host !== 'github.com' ? ` --hostname ${host}` : '';
+    let readHint;
+    if (lockedBaseHeadSha) {
+      readHint = `\`jr\` 不拉取代码；本轮已锁定原基准 \`${lockedBaseHeadSha.slice(0, 8)}\`，勿直接用 \`gh pr diff\` 拉进未审新提交，改用 \`gh api${apiHostArg} -H "Accept: application/vnd.github.v3.diff" repos/${repo}/compare/${lockedBaseSha}...${lockedBaseHeadSha}\`（404 或超限时在本地只读仓按原锁定 SHA 核对）。`;
+    } else if (isDeltaMode && prevCloseRow?.reviewed_sha) {
+      readHint = `\`jr\` 不拉取代码；增量差异可试 \`gh api${apiHostArg} -H "Accept: application/vnd.github.v3.diff" repos/${repo}/compare/${prevCloseRow.reviewed_sha}...${prData.headRefOid}\`（若因强推/变基报 404、混入基线提交或超限报 406，改看全量 \`gh pr diff ${number} -R ${repoSpec}\` 或在本地只读仓核对）；周边源码到本机对应仓只读查或用 \`gh api\` 读取。`;
+    } else {
+      readHint = `\`jr\` 不拉取代码；查差异用 \`gh pr diff ${number} -R ${repoSpec}\`（详情用 \`gh pr view ${number} -R ${repoSpec}\`），需看周边源码时到本机对应仓只读查或用 \`gh api\` 读取。`;
+    }
+    metaLines.push(`- 只读取证：${readHint}`);
     const prNextStep = lockedBaseHeadSha
       ? `\`jr close ${reviewId}\`（原基准切片均已 \`- [x]\` 时）或 \`jr dig ${reviewId}\`（原基准仍有未核切片时）`
       : activeDigCount > 0
@@ -1037,7 +1080,10 @@ export function runJrCli(argv, options = {}) {
       return {
         exitCode: 1,
         stdout: '',
-        stderr: `用法：jr ${subcmd} <目录名> [--session <路径或ID>]\n`
+        stderr: formatPositionalError(
+          parsedArgs.positionals,
+          `用法：jr ${subcmd} <目录名> [--session <路径或ID>]`
+        )
       };
     }
 
@@ -1225,11 +1271,18 @@ export function runJrCli(argv, options = {}) {
       '---',
       '## 当前评审环境',
       `- 评审标识：\`${reviewId}\``,
-      `- 审查类型：${typeLabel}`,
+      `- 审查类型：${typeLabel}`
+    ];
+    if (subcmd === 'local' && promptFile !== null) {
+      metaLines.push(
+        '- 只读取证：先在目标仓运行 `git status -sb`、`git log -n 10 --oneline` 与 `git diff --stat` / `git diff`（含暂存区 `--cached` 与未跟踪新文件）确认本次检视范围与基线 SHA。'
+      );
+    }
+    metaLines.push(
       `- 评审笔记：\`${notePath}\``,
       `- 下一步命令：${nextCmdDisplay}`,
       `- 当前日期：${today}`
-    ];
+    );
     if (!envSession && !parsedArgs.flags.session) {
       metaLines.push(
         `- 会话提示：若已知当前宿主会话 ID 或日志路径，后续可在命令附加 \`--session <当前会话路径或ID>\`。`
@@ -1257,7 +1310,11 @@ export function runJrCli(argv, options = {}) {
       return {
         exitCode: 1,
         stdout: '',
-        stderr: `用法：jr dig <评审标识> [--session <路径或ID>]\n${formatExistingReviewsHint(reviewsRoot)}\n`
+        stderr: formatPositionalError(
+          parsedArgs.positionals,
+          '用法：jr dig <评审标识> [--session <路径或ID>]',
+          formatExistingReviewsHint(reviewsRoot)
+        )
       };
     }
 
@@ -1309,6 +1366,34 @@ export function runJrCli(argv, options = {}) {
 
     const priorDigRows = currentRoundRows.filter((r) => r.stage === 'dig');
 
+    let digMetaSuffix = '';
+    if (targetType === 'pr') {
+      const latestMapRow = [...currentRoundRows].reverse().find((r) => r.stage === 'map');
+      const digGhUser =
+        [...currentRoundRows].reverse().find((r) => typeof r.gh_user === 'string' && r.gh_user)
+          ?.gh_user ??
+        (latestMapRow
+          ? null
+          : ([...prevRows].reverse().find((r) => typeof r.gh_user === 'string' && r.gh_user)
+              ?.gh_user ?? null));
+      const digPrHost =
+        [...currentRoundRows].reverse().find((r) => r.pr_host)?.pr_host ??
+        [...prevRows].reverse().find((r) => r.pr_host)?.pr_host ??
+        'github.com';
+      if (digGhUser) {
+        const hostTag = digPrHost !== 'github.com' ? ` (${digPrHost})` : '';
+        digMetaSuffix += ` | gh 账号：\`${digGhUser}\`${hostTag}`;
+      }
+      const latestMapIdx = currentRoundRows.map((r) => r.stage).lastIndexOf('map');
+      const postMapRows = latestMapIdx >= 0 ? currentRoundRows.slice(latestMapIdx + 1) : currentRoundRows;
+      const movedResume = [...postMapRows]
+        .reverse()
+        .find((r) => r.stage === 'resume' && r.start_head_sha && r.live_head_sha && r.live_head_sha !== r.start_head_sha);
+      if (movedResume) {
+        digMetaSuffix += ` | 锁定基准：\`${movedResume.start_head_sha.slice(0, 8)}\`（勿用 \`gh pr diff\`）`;
+      }
+    }
+
     // First entry into `dig` in this round -> establish initial `dig` anchor and emit full `jr-dig.md`
     if (priorDigRows.length === 0) {
       appendSessionJsonl(sessionsPath, {
@@ -1325,7 +1410,7 @@ export function runJrCli(argv, options = {}) {
         reanchored: false
       });
 
-      const header = `当前评审：\`${reviewId}\`（${targetType}） | 笔记：\`${notePath}\` | 深挖第 1 批 | 日期：${today}`;
+      const header = `当前评审：\`${reviewId}\`（${targetType}） | 笔记：\`${notePath}\`${digMetaSuffix} | 深挖第 1 批 | 日期：${today}`;
       return {
         exitCode: 0,
         stdout: `${header}\n\n---\n\n${readPrompt('jr-dig.md')}\n`,
@@ -1381,7 +1466,7 @@ export function runJrCli(argv, options = {}) {
       ? `【${reanchorInfo.isRetryReanchor ? '中程召回（补读）' : '中程召回'}：${reanchorReasonText(reanchorInfo)}；请完整阅读下方校准与标准】 `
       : '';
     const sections = [
-      `${alertPrefix}当前评审：\`${reviewId}\`（${targetType}） | 笔记：\`${notePath}\` | ${reanchorInfo.progressText} | 日期：${today}`
+      `${alertPrefix}当前评审：\`${reviewId}\`（${targetType}） | 笔记：\`${notePath}\`${digMetaSuffix} | ${reanchorInfo.progressText} | 日期：${today}`
     ];
 
     if (reanchorInfo.shouldReanchor) {
@@ -1408,7 +1493,11 @@ export function runJrCli(argv, options = {}) {
       return {
         exitCode: 1,
         stdout: '',
-        stderr: `用法：jr close <评审标识> [--gh-user <账号>] [--session <路径或ID>]\n${formatExistingReviewsHint(reviewsRoot)}\n`
+        stderr: formatPositionalError(
+          parsedArgs.positionals,
+          '用法：jr close <评审标识> [--gh-user <账号>] [--session <路径或ID>]',
+          formatExistingReviewsHint(reviewsRoot)
+        )
       };
     }
 
@@ -1508,6 +1597,7 @@ export function runJrCli(argv, options = {}) {
       let headMoved = false;
       let liveHeadSha = startHeadSha;
       let prState = 'OPEN';
+      let matchedCloseGhUser = null;
       const alerts = [];
 
       if (prRepo && prNumber) {
@@ -1534,6 +1624,7 @@ export function runJrCli(argv, options = {}) {
             `> 【远端最新状态复验未成功】${ghRes.error}以下按本轮起始锁定基准 \`${startHeadSha}\` 收尾。`
           );
         } else {
+          matchedCloseGhUser = ghRes.matchedGhUser ?? null;
           liveHeadSha = ghRes.data.headRefOid;
           prState = ghRes.data.state;
           if (startHeadSha && liveHeadSha !== startHeadSha) {
@@ -1547,6 +1638,8 @@ export function runJrCli(argv, options = {}) {
           }
         }
       }
+
+      const effectiveCloseGhUser = matchedCloseGhUser ?? savedGhUser ?? null;
 
       appendSessionJsonl(sessionsPath, {
         ts: nowIso,
@@ -1562,7 +1655,7 @@ export function runJrCli(argv, options = {}) {
         head_moved: headMoved,
         pr_state: prState,
         head_check: headCheck,
-        gh_user: parsedArgs.flags['gh-user'] ?? savedGhUser ?? null,
+        gh_user: effectiveCloseGhUser,
         host: session.host,
         id: session.id,
         path: session.path,
@@ -1571,8 +1664,11 @@ export function runJrCli(argv, options = {}) {
         reanchored: false
       });
 
+      const closeGhSuffix = effectiveCloseGhUser
+        ? ` | gh 账号：\`${effectiveCloseGhUser}\`${prHost !== 'github.com' ? ` (${prHost})` : ''}`
+        : '';
       const headerLines = [
-        `当前评审：\`${reviewId}\`（pr） | 笔记：\`${notePath}\` | 已审基准 SHA：\`${startHeadSha}\` | 远端状态：${prState} | 日期：${today}`
+        `当前评审：\`${reviewId}\`（pr） | 笔记：\`${notePath}\` | 已审基准 SHA：\`${startHeadSha}\` | 远端状态：${prState}${closeGhSuffix} | 日期：${today}`
       ];
       if (alerts.length > 0) {
         headerLines.push('', ...alerts);
