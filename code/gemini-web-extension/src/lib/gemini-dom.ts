@@ -355,22 +355,36 @@ export function applyTemplateToEditor(
 
 export function waitForSendReadyAndClick(
   onBeforeBypassClick: () => void,
-  timeoutMs: number = 300,
+  options: {
+    minDelayMs?: number;
+    timeoutMs?: number;
+    onAbort?: () => void;
+  } = {},
 ): void {
+  const { minDelayMs = 300, timeoutMs = 650, onAbort } = options;
   const start = performance.now();
 
   const step = () => {
+    const elapsed = performance.now() - start;
     const btn = findSendButton();
-    if (btn && !isSendButtonDisabled(btn) && !isStopGeneratingButton(btn)) {
+
+    if (
+      elapsed >= minDelayMs &&
+      btn &&
+      !isSendButtonDisabled(btn) &&
+      !isStopGeneratingButton(btn)
+    ) {
       onBeforeBypassClick();
       btn.click();
       return;
     }
 
-    if (performance.now() - start >= timeoutMs) {
+    if (elapsed >= timeoutMs) {
       if (btn && !isStopGeneratingButton(btn)) {
         onBeforeBypassClick();
         btn.click();
+      } else {
+        onAbort?.();
       }
       return;
     }

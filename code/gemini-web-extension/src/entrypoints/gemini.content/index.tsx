@@ -304,10 +304,19 @@ export default defineContentScript({
         }
       }
 
-      waitForSendReadyAndClick(() => {
-        bypassNextSend = true;
-        pendingPreSendInFlight = false;
-      }, 300);
+      waitForSendReadyAndClick(
+        () => {
+          bypassNextSend = true;
+          pendingPreSendInFlight = false;
+        },
+        {
+          minDelayMs: 300,
+          timeoutMs: 650,
+          onAbort: () => {
+            pendingPreSendInFlight = false;
+          },
+        },
+      );
     };
 
     ctx.addEventListener(
