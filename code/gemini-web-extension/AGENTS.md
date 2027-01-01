@@ -15,7 +15,7 @@
 - `createShadowRootUi` 保持 `mode: 'open'`，以维持 `@base-ui/react` 焦点管理与点外部关闭。
 - 内容脚本内所有 `@base-ui/react` 浮层 Portal 必须显式传 `container` 挂载到 ShadowRoot 内 `.gpb-root` 容器，禁止默认挂到宿主 `document.body`。
 - `src/styles/content.css` 保留 `:host` 的 `!important` 布局声明（防被 WXT 的 `all: initial !important` 覆盖）与 `@source "../components/ui"`；注释中禁止出现 `@property` 或 `@font-face` 字样（避开 WXT CSS 拆分正则）。
-- 横向滚动容器（`overflow-x: auto`）内的悬停气泡须渲染在滚动容器外的兄弟层并用 `position: fixed` 定位，防止裁切。
+- 横向滚动容器（`overflow-x: auto`）内的悬停气泡须渲染在滚动容器外的兄弟层，与 `@base-ui/react` 弹层均基于 `.gpb-root`（`position: relative`）使用 `position: absolute` 定位，既防滚动裁切，又避开 WXT ShadowRoot + Gemini 祖先 `transform` 导致的 `position: fixed` 坐标漂移。
 
 ## Gemini DOM、状态与权限
 

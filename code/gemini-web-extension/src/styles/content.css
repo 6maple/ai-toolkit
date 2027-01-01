@@ -9,21 +9,32 @@
 }
 
 .gpb-root {
-  --gpb-surface: #f0f4f9;
-  --gpb-surface-hover: #e4eaf3;
-  --gpb-border: rgba(31, 31, 31, 0.14);
-  --gpb-border-strong: rgba(31, 31, 31, 0.24);
+  --gpb-surface: rgba(31, 31, 31, 0.045);
+  --gpb-surface-hover: rgba(31, 31, 31, 0.085);
+  --gpb-trigger-bg: rgba(31, 31, 31, 0.07);
+  --gpb-trigger-bg-hover: rgba(31, 31, 31, 0.11);
+  --gpb-trigger-border: rgba(31, 31, 31, 0.12);
+  --gpb-border: rgba(31, 31, 31, 0.09);
+  --gpb-border-strong: rgba(31, 31, 31, 0.18);
+  --gpb-divider: rgba(31, 31, 31, 0.12);
   --gpb-text: #1f1f1f;
   --gpb-text-muted: #5f6368;
   --gpb-accent: #0b57d0;
-  --gpb-accent-bg: rgba(11, 87, 208, 0.12);
-  --gpb-accent-border: rgba(11, 87, 208, 0.45);
+  --gpb-accent-bg: rgba(11, 87, 208, 0.1);
+  --gpb-accent-bg-hover: rgba(11, 87, 208, 0.16);
+  --gpb-accent-bg-soft: rgba(11, 87, 208, 0.08);
+  --gpb-accent-border: rgba(11, 87, 208, 0.32);
   --gpb-success: #146c2e;
-  --gpb-popover-bg: #ffffff;
-  --gpb-tooltip-bg: #1e1f20;
+  --gpb-popover-bg: rgba(255, 255, 255, 0.94);
+  --gpb-popover-border: rgba(31, 31, 31, 0.12);
+  --gpb-popover-hover: rgba(31, 31, 31, 0.06);
+  --gpb-popover-shadow: 0 10px 30px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.06);
+  --gpb-tooltip-bg: rgba(30, 31, 32, 0.94);
   --gpb-tooltip-text: #f1f3f4;
-  --gpb-tooltip-border: rgba(255, 255, 255, 0.14);
+  --gpb-tooltip-border: rgba(255, 255, 255, 0.12);
 
+  position: relative;
+  z-index: 20;
   font-family:
     "Google Sans",
     system-ui,
@@ -31,36 +42,56 @@
     "Segoe UI",
     "Microsoft YaHei",
     sans-serif;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.4;
   color: var(--gpb-text);
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  padding: 4px 0 2px;
+  padding: 6px 0 4px;
 }
 
 .gpb-root[data-theme="dark"] {
-  --gpb-surface: #1e1f20;
-  --gpb-surface-hover: #2a2b2d;
-  --gpb-border: rgba(227, 227, 227, 0.14);
-  --gpb-border-strong: rgba(227, 227, 227, 0.26);
+  --gpb-surface: rgba(255, 255, 255, 0.055);
+  --gpb-surface-hover: rgba(255, 255, 255, 0.105);
+  --gpb-trigger-bg: rgba(255, 255, 255, 0.09);
+  --gpb-trigger-bg-hover: rgba(255, 255, 255, 0.145);
+  --gpb-trigger-border: rgba(255, 255, 255, 0.14);
+  --gpb-border: rgba(255, 255, 255, 0.09);
+  --gpb-border-strong: rgba(255, 255, 255, 0.2);
+  --gpb-divider: rgba(255, 255, 255, 0.13);
   --gpb-text: #e3e3e3;
   --gpb-text-muted: #9aa0a6;
   --gpb-accent: #a8c7fa;
-  --gpb-accent-bg: rgba(168, 199, 250, 0.16);
-  --gpb-accent-border: rgba(168, 199, 250, 0.55);
+  --gpb-accent-bg: rgba(168, 199, 250, 0.15);
+  --gpb-accent-bg-hover: rgba(168, 199, 250, 0.22);
+  --gpb-accent-bg-soft: rgba(168, 199, 250, 0.11);
+  --gpb-accent-border: rgba(168, 199, 250, 0.42);
   --gpb-success: #81c995;
-  --gpb-popover-bg: #282a2c;
-  --gpb-tooltip-bg: #282a2c;
-  --gpb-tooltip-text: #e3e3e3;
-  --gpb-tooltip-border: rgba(227, 227, 227, 0.18);
+  --gpb-popover-bg: rgba(34, 36, 40, 0.92);
+  --gpb-popover-border: rgba(255, 255, 255, 0.13);
+  --gpb-popover-hover: rgba(255, 255, 255, 0.08);
+  --gpb-popover-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.28);
+  --gpb-tooltip-bg: rgba(34, 36, 40, 0.95);
+  --gpb-tooltip-text: #e8eaed;
+  --gpb-tooltip-border: rgba(255, 255, 255, 0.13);
 }
 
 .gpb-root *,
 .gpb-root *::before,
 .gpb-root *::after {
   box-sizing: border-box;
+}
+
+.gpb-trigger {
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.gpb-popover {
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--gpb-popover-shadow);
 }
 
 .gpb-scroll-strip {
@@ -72,14 +103,31 @@
   display: none;
 }
 
+.gpb-scroll-strip[data-fade-left="true"][data-fade-right="false"] {
+  mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 100%);
+}
+
+.gpb-scroll-strip[data-fade-left="false"][data-fade-right="true"] {
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 22px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 22px), transparent 100%);
+}
+
+.gpb-scroll-strip[data-fade-left="true"][data-fade-right="true"] {
+  mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 22px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 22px), transparent 100%);
+}
+
 .gpb-chip {
   background-color: var(--gpb-surface);
   color: var(--gpb-text);
   border: 1px solid var(--gpb-border);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   transition:
-    background-color 120ms ease,
-    border-color 120ms ease,
-    color 120ms ease;
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
 }
 
 .gpb-chip:hover {
@@ -91,6 +139,45 @@
   background-color: var(--gpb-accent-bg);
   border-color: var(--gpb-accent-border);
   color: var(--gpb-accent);
+}
+
+.gpb-chip[data-active="true"]:hover {
+  background-color: var(--gpb-accent-bg-hover);
+}
+
+.gpb-icon-btn {
+  background-color: transparent;
+  color: var(--gpb-text-muted);
+  border: 1px solid transparent;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.gpb-icon-btn:hover {
+  background-color: var(--gpb-surface-hover);
+  color: var(--gpb-text);
+}
+
+.gpb-icon-btn[data-active="true"] {
+  background-color: var(--gpb-accent-bg);
+  border-color: var(--gpb-accent-border);
+  color: var(--gpb-accent);
+}
+
+.gpb-icon-btn[data-active="true"]:hover {
+  background-color: var(--gpb-accent-bg-hover);
+}
+
+.gpb-tooltip {
+  background-color: var(--gpb-tooltip-bg);
+  color: var(--gpb-tooltip-text);
+  border: 1px solid var(--gpb-tooltip-border);
+  max-width: 320px;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--gpb-popover-shadow);
 }
 
 .gpb-overlay-root {
