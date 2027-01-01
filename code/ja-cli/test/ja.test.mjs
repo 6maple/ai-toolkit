@@ -20,7 +20,11 @@ import {
   ZSTD_LOG_REANCHOR_BYTES,
   MEMORY_DIGEST_T_MIN_MS,
   MEMORY_DIGEST_T_MAX_MS,
-  MEMORY_TIDY_T_MAX_MS
+  MEMORY_TIDY_T_MAX_MS,
+  MEMORY_PROMPT_SNOOZE_MS,
+  NOTE_DEMOTE_LINE_THRESHOLD,
+  NOTE_DEMOTE_BYTE_THRESHOLD,
+  findOrphanSubnotes
 } from '../bin/ja.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -211,12 +215,12 @@ test('Fallback reanchor triggers at 3 rounds or 30 minutes when no session log i
   assert.match(q6.stdout, /已过 35 分钟/);
 });
 
-test('NOTE.md > 100 lines triggers ./<子题>.md demote reminder in both grill-question and grill-close', () => {
+test('NOTE.md > 200 lines triggers ./<子题>.md demote reminder in both grill-question and grill-close', () => {
   const cwd = makeTempDir();
   const fakeHome = makeTempDir();
   runCli(['grill', 'big-note'], { cwd, env: {}, homedir: fakeHome });
   const notePath = path.join(cwd, '.ja', 'notes', 'big-note', 'NOTE.md');
-  fs.writeFileSync(notePath, Array.from({ length: 105 }, (_, i) => `line ${i + 1}`).join('\n'), 'utf8');
+  fs.writeFileSync(notePath, Array.from({ length: 205 }, (_, i) => `line ${i + 1}`).join('\n'), 'utf8');
 
   const q = runCli(['grill-question', 'big-note'], { cwd, env: {}, homedir: fakeHome });
   assert.match(q.stdout, /笔记超长提醒/);
@@ -307,18 +311,18 @@ test('Claude Code env locates projects/<slug>/<sessionId>.jsonl and triggers 100
   assert.equal(rows[2].reanchored, true);
 });
 
-test('Line 1 surfaces NOTE.md > 100 lines alert in both grill-question and grill-close', () => {
+test('Line 1 surfaces NOTE.md > 200 lines alert in both grill-question and grill-close', () => {
   const cwd = makeTempDir();
   const fakeHome = makeTempDir();
   runCli(['grill', 'long-note'], { cwd, env: {}, homedir: fakeHome });
   const notePath = path.join(cwd, '.ja', 'notes', 'long-note', 'NOTE.md');
-  fs.writeFileSync(notePath, Array.from({ length: 105 }, (_, i) => `line ${i + 1}`).join('\n'), 'utf8');
+  fs.writeFileSync(notePath, Array.from({ length: 205 }, (_, i) => `line ${i + 1}`).join('\n'), 'utf8');
 
   const q = runCli(['grill-question', 'long-note'], { cwd, env: {}, homedir: fakeHome });
-  assert.match(q.stdout.split('\n')[0], /【笔记超长：105行】/);
+  assert.match(q.stdout.split('\n')[0], /【笔记超长：205行\/\d+\.\dKB】/);
 
   const c = runCli(['grill-close', 'long-note'], { cwd, env: {}, homedir: fakeHome });
-  assert.match(c.stdout.split('\n')[0], /【笔记超长：105行】/);
+  assert.match(c.stdout.split('\n')[0], /【笔记超长：205行\/\d+\.\dKB】/);
 });
 
 test('Static/non-growing manual session file falls back to 3 rounds or 30 minutes instead of stalling reanchor', () => {
@@ -1214,4 +1218,279 @@ test('ja memory tidy handles tilde fence collision, empty net-zero diff fallback
   assert.equal(unbornRes.exitCode, 0);
   assert.match(unbornRes.stdout, /\+- 已暂存条目。/);
   assert.match(unbornRes.stdout, /\+- 未暂存补充条目。/);
+});
+
+test('evaluateMemoryTrigger decouples 2h prompted snooze from done cadence, blocks tidySnoozed fallthrough, and guards clock skew', () => {
+  const t0 = Date.parse('2026-12-31T00:00:00.000Z');
+  const mkNotes = (count, startMs = t0) =>
+    Array.from({ length: count }, (_, i) => ({
+      note: `/tmp/s${i}/NOTE.md`,
+      ts: new Date(startMs + i * 60_000).toISOString(),
+      tsMs: startMs + i * 60_000
+    }));
+
+  // 1. prompted(tidy) snoozes for 2h (not 24h) and prevents fallthrough to digest while snoozed
+  const t24h = t0 + MEMORY_TIDY_T_MAX_MS;
+  const tidyPromptedWm = computeMemoryWatermarks([
+    { ts: new Date(t0).toISOString(), kind: 'done', mode: 'tidy' },
+    { ts: new Date(t24h).toISOString(), kind: 'prompted', mode: 'tidy' }
+  ]);
+  assert.equal(
+    evaluateMemoryTrigger({
+      nowMs: t24h + MEMORY_PROMPT_SNOOZE_MS - 60_000,
+      pendingNotes: mkNotes(1),
+      draftsCount: 0,
+      earliestDraftMtimeMs: null,
+      hasFormalIssues: false,
+      watermarks: tidyPromptedWm
+    }).mode,
+    'none'
+  );
+  assert.equal(
+    evaluateMemoryTrigger({
+      nowMs: t24h + MEMORY_PROMPT_SNOOZE_MS,
+      pendingNotes: mkNotes(1),
+      draftsCount: 0,
+      earliestDraftMtimeMs: null,
+      hasFormalIssues: false,
+      watermarks: tidyPromptedWm
+    }).mode,
+    'tidy'
+  );
+
+  // 2. prompted(digest) with n=1 snoozes for 2h (not 12h), while done(digest) keeps 12h cadence
+  const t12h = t0 + MEMORY_DIGEST_T_MAX_MS;
+  const digestPromptedWm = computeMemoryWatermarks([
+    { ts: new Date(t12h).toISOString(), kind: 'prompted', mode: 'digest' }
+  ]);
+  assert.equal(
+    evaluateMemoryTrigger({
+      nowMs: t12h + MEMORY_PROMPT_SNOOZE_MS - 60_000,
+      pendingNotes: mkNotes(1),
+      draftsCount: 0,
+      earliestDraftMtimeMs: null,
+      hasFormalIssues: false,
+      watermarks: digestPromptedWm
+    }).mode,
+    'none'
+  );
+  assert.equal(
+    evaluateMemoryTrigger({
+      nowMs: t12h + MEMORY_PROMPT_SNOOZE_MS,
+      pendingNotes: mkNotes(1),
+      draftsCount: 0,
+      earliestDraftMtimeMs: null,
+      hasFormalIssues: false,
+      watermarks: digestPromptedWm
+    }).mode,
+    'digest'
+  );
+
+  const digestDoneWm = computeMemoryWatermarks([
+    { ts: new Date(t12h).toISOString(), kind: 'done', mode: 'digest', cutoff: new Date(t0).toISOString() }
+  ]);
+  assert.equal(
+    evaluateMemoryTrigger({
+      nowMs: t12h + MEMORY_PROMPT_SNOOZE_MS,
+      pendingNotes: mkNotes(1, t12h + 1000),
+      draftsCount: 0,
+      earliestDraftMtimeMs: null,
+      hasFormalIssues: false,
+      watermarks: digestDoneWm
+    }).mode,
+    'none'
+  );
+
+  // 3. Clock skew (nowMs < lastTidyPromptedMs) must not falsely snooze past-due tidy
+  const futurePromptWm = computeMemoryWatermarks([
+    { ts: new Date(t0).toISOString(), kind: 'done', mode: 'tidy' },
+    { ts: new Date(t24h + 3_600_000).toISOString(), kind: 'prompted', mode: 'tidy' }
+  ]);
+  assert.equal(
+    evaluateMemoryTrigger({
+      nowMs: t24h + 60_000,
+      pendingNotes: mkNotes(1),
+      draftsCount: 0,
+      earliestDraftMtimeMs: null,
+      hasFormalIssues: false,
+      watermarks: futurePromptWm
+    }).mode,
+    'tidy'
+  );
+});
+
+test('grill-close ignores bounced prompted row after returning to grill-question, but keeps snooze after fresh grill reopen', () => {
+  const cwd = makeTempDir();
+  const fakeHome = makeTempDir();
+  initTestMemoryHome(fakeHome);
+
+  const t0 = new Date('2026-12-30T10:00:00.000Z');
+  const t12h = new Date('2026-12-30T22:00:00.000Z');
+  const t12h2m = new Date('2026-12-30T22:02:00.000Z');
+  const t12h5m = new Date('2026-12-30T22:05:00.000Z');
+  const t12h10m = new Date('2026-12-30T22:10:00.000Z');
+
+  // Seed one closed note at t0 so t12h crosses 12h digest threshold
+  runCli(['grill', 'seed'], { cwd, env: {}, homedir: fakeHome, now: t0 });
+  runCli(['grill-close', 'seed'], { cwd, env: {}, homedir: fakeHome, now: t0 });
+  const seedNote = path.join(cwd, '.ja', 'notes', 'seed', 'NOTE.md');
+  fs.writeFileSync(seedNote, fs.readFileSync(seedNote, 'utf8').replace('- 状态：进行中', '- 状态：已对齐'));
+
+  // Topic bounces from grill-close(t12h) back to grill-question(t12h2m), then closes at t12h5m
+  runCli(['grill', 'bounce'], { cwd, env: {}, homedir: fakeHome, now: t12h });
+  const c1 = runCli(['grill-close', 'bounce'], { cwd, env: {}, homedir: fakeHome, now: t12h });
+  assert.match(c1.stdout, /^> 【记忆维护建议】/m);
+
+  runCli(['grill-question', 'bounce'], { cwd, env: {}, homedir: fakeHome, now: t12h2m });
+  const c2 = runCli(['grill-close', 'bounce'], { cwd, env: {}, homedir: fakeHome, now: t12h5m });
+  assert.match(c2.stdout, /^> 【记忆维护建议】/m);
+
+  // Reopening via fresh `ja grill` after completed close(t12h5m) must NOT treat t12h5m as bounced
+  runCli(['grill', 'bounce'], { cwd, env: {}, homedir: fakeHome, now: t12h10m });
+  runCli(['grill-question', 'bounce'], { cwd, env: {}, homedir: fakeHome, now: t12h10m });
+  const c3 = runCli(['grill-close', 'bounce'], { cwd, env: {}, homedir: fakeHome, now: t12h10m });
+  assert.doesNotMatch(c3.stdout, /^> 【记忆维护建议】/m);
+});
+
+test('grill-close emits no-local-log hint only when session log is absent or unreadable', () => {
+  const cwd = makeTempDir();
+  const fakeHome = makeTempDir();
+  initTestMemoryHome(fakeHome);
+
+  // 1. No env / no session -> grill stays quiet, grill-close emits 1-line hint anchored to 不做与已排除
+  const g1 = runCli(['grill', 'no-log'], { cwd, env: {}, homedir: fakeHome });
+  assert.doesNotMatch(g1.stdout, /无本地会话日志/);
+  const c1 = runCli(['grill-close', 'no-log'], { cwd, env: {}, homedir: fakeHome });
+  assert.match(c1.stdout, /^> 无本地会话日志：.*「不做与已排除」/m);
+
+  // 2. Unreadable ID-only session (path: null) -> grill-close still emits hint
+  runCli(['grill', 'id-only', '--session', 'nonexistent-session-id'], { cwd, env: {}, homedir: fakeHome });
+  const c2 = runCli(['grill-close', 'id-only'], { cwd, env: {}, homedir: fakeHome });
+  assert.match(c2.stdout, /^> 无本地会话日志：/m);
+
+  // 3. Readable local session file -> grill-close emits zero no-local-log noise
+  const realLog = path.join(makeTempDir(), 'session.jsonl');
+  fs.writeFileSync(realLog, '{"type":"init"}\n', 'utf8');
+  runCli(['grill', 'has-log', '--session', realLog], { cwd, env: {}, homedir: fakeHome });
+  const c3 = runCli(['grill-close', 'has-log'], { cwd, env: {}, homedir: fakeHome });
+  assert.doesNotMatch(c3.stdout, /无本地会话日志/);
+});
+
+test('ja r passes through to jr CLI (bare skill pointer, list, and error propagation)', () => {
+  const cwd = makeTempDir();
+  const expectedJrSkill = path.resolve(__dirname, '..', '..', '..', 'skills', 'jr', 'SKILL.md');
+
+  const bare = runCli(['r'], { cwd, env: {} });
+  assert.equal(bare.exitCode, 0);
+  assert.equal(bare.stdout.trim(), `请阅读 ${expectedJrSkill}`);
+
+  const list = runCli(['r', 'list'], { cwd, env: {} });
+  assert.equal(list.exitCode, 0);
+  assert.match(list.stdout, /jr pr/);
+
+  const bad = runCli(['r', 'unknown-subcmd'], { cwd, env: {} });
+  assert.equal(bad.exitCode, 1);
+  assert.match(bad.stderr, /未知/);
+});
+
+test('NOTE.md dual thresholds: 150 short lines pass, >10KB short-line triggers & formats 10241B as 10.1KB', () => {
+  assert.equal(NOTE_DEMOTE_LINE_THRESHOLD, 200);
+  assert.equal(NOTE_DEMOTE_BYTE_THRESHOLD, 10 * 1024);
+
+  const cwd = makeTempDir();
+  const fakeHome = makeTempDir();
+  runCli(['grill', 'dual-limit'], { cwd, env: {}, homedir: fakeHome });
+  const notePath = path.join(cwd, '.ja', 'notes', 'dual-limit', 'NOTE.md');
+
+  // 150 short lines (< 200 lines and < 10 KB) -> no alert
+  fs.writeFileSync(notePath, Array.from({ length: 150 }, (_, i) => `line ${i + 1}`).join('\n'), 'utf8');
+  const q1 = runCli(['grill-question', 'dual-limit'], { cwd, env: {}, homedir: fakeHome });
+  assert.doesNotMatch(q1.stdout, /笔记超长提醒/);
+  assert.match(q1.stdout.split('\n')[0], /150\/200行 · \d+\.\d\/10KB/);
+
+  // 10241 bytes in 2 lines -> triggers byte threshold, forces full grill-question.md, displays 10.1KB (not 10.0KB)
+  fs.writeFileSync(notePath, `${'a'.repeat(10240)}\n`, 'utf8');
+  const q2 = runCli(['grill-question', 'dual-limit'], { cwd, env: {}, homedir: fakeHome });
+  assert.match(q2.stdout.split('\n')[0], /【笔记超长：2行\/10\.1KB】/);
+  assert.match(q2.stdout, /笔记超长提醒/);
+  assert.match(q2.stdout, /# 发问前卡点/);
+
+  const c = runCli(['grill-close', 'dual-limit'], { cwd, env: {}, homedir: fakeHome });
+  assert.match(c.stdout.split('\n')[0], /【笔记超长：2行\/10\.1KB】/);
+  assert.match(c.stdout.split('\n')[0], /2\/200行 · 10\.1\/10KB/);
+  assert.match(c.stdout, /笔记超长提醒/);
+});
+
+test('findOrphanSubnotes handles complex Markdown links, malformed %, code blocks, subdirs, and Windows casing', () => {
+  const dir = makeTempDir();
+  for (const name of [
+    'NOTE.md',
+    'sessions.jsonl',
+    'scratch.txt',
+    'linked.md',
+    'anchored.md',
+    'my file.md',
+    'titled.md',
+    'foo(1).md',
+    'ref.md',
+    '中文.md',
+    'ratio-100%.md',
+    'code-only.md',
+    'same.md',
+    'orphan.md'
+  ]) {
+    fs.writeFileSync(path.join(dir, name), '# stub\n', 'utf8');
+  }
+  fs.mkdirSync(path.join(dir, 'sub'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'sub', 'same.md'), '# nested\n', 'utf8');
+
+  const noteText = [
+    '- [linked](./linked.md)',
+    '- [anchored](anchored.md#sec-1)',
+    '- [space](<./my file.md>)',
+    '- [titled](./titled.md "title")',
+    '- [parens](./foo(1).md)',
+    '- [ref][r1]',
+    '- [zh](./%E4%B8%AD%E6%96%87.md)',
+    '- [pct](./ratio-100%.md)',
+    '- [bad-pct](./bad%ZZ.md)',
+    '- [nested](./sub/same.md)',
+    '- inline fake `[fake](./code-only.md)`',
+    '```markdown',
+    '[fenced-fake](./code-only.md)',
+    '```',
+    '',
+    '[r1]: ./ref.md "ref title"'
+  ].join('\n');
+
+  const orphans = findOrphanSubnotes(dir, noteText, false);
+  assert.deepEqual(orphans, ['code-only.md', 'orphan.md', 'same.md']);
+
+  // Windows case-insensitivity: LINKED.MD in NOTE.md matches linked.md on disk
+  const winOrphans = findOrphanSubnotes(dir, '[up](./LINKED.MD)\n', true);
+  assert.equal(winOrphans.includes('linked.md'), false);
+  assert.equal(winOrphans.includes('NOTE.md'), false);
+  assert.equal(winOrphans.includes('orphan.md'), true);
+});
+
+test('grill-question and grill-close surface orphan subnotes alert and force full prompt', () => {
+  const cwd = makeTempDir();
+  const fakeHome = makeTempDir();
+  runCli(['grill', 'orphan-topic'], { cwd, env: {}, homedir: fakeHome });
+  const topicDir = path.join(cwd, '.ja', 'notes', 'orphan-topic');
+  fs.writeFileSync(path.join(topicDir, 'kept.md'), '# kept\n', 'utf8');
+  fs.writeFileSync(path.join(topicDir, 'stray.md'), '# stray\n', 'utf8');
+  fs.writeFileSync(path.join(topicDir, 'NOTE.md'), '# orphan-topic\n\n- [kept](./kept.md)\n', 'utf8');
+
+  // Round 1 (anchor), then round 2 normally uses brief prompt unless orphan alert forces full prompt
+  runCli(['grill-question', 'orphan-topic'], { cwd, env: {}, homedir: fakeHome });
+  const q2 = runCli(['grill-question', 'orphan-topic'], { cwd, env: {}, homedir: fakeHome });
+  assert.match(q2.stdout.split('\n')[0], /【孤儿子笔记：1个】/);
+  assert.match(q2.stdout, /孤儿子笔记提醒：.*stray\.md/);
+  assert.doesNotMatch(q2.stdout, /孤儿子笔记提醒：.*kept\.md/);
+  assert.match(q2.stdout, /# 发问前卡点/);
+
+  const c = runCli(['grill-close', 'orphan-topic'], { cwd, env: {}, homedir: fakeHome });
+  assert.match(c.stdout.split('\n')[0], /【孤儿子笔记：1个】/);
+  assert.match(c.stdout, /孤儿子笔记提醒：.*stray\.md/);
 });

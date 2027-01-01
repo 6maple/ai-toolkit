@@ -27,6 +27,7 @@ import {
   formatDaysSince,
   evaluateReanchor
 } from '../lib/session.mjs';
+import { runJrCli } from './jr.mjs';
 
 export {
   CONTEXT_TOKEN_REANCHOR_DELTA,
@@ -45,13 +46,151 @@ const __dirname = path.dirname(__filename);
 const PROMPTS_DIR = path.resolve(__dirname, '..', 'prompts');
 const SKILL_MD_PATH = path.resolve(__dirname, '..', '..', '..', 'skills', 'ja', 'SKILL.md');
 
-export const NOTE_DEMOTE_LINE_THRESHOLD = 100;
+export const NOTE_DEMOTE_LINE_THRESHOLD = 200;
+export const NOTE_DEMOTE_BYTE_THRESHOLD = 10 * 1024;
+
+function formatNoteKb(byteSize, isByteOverLimit) {
+  const rawKb = byteSize / 1024;
+  if (isByteOverLimit) {
+    return (Math.ceil(rawKb * 10) / 10).toFixed(1);
+  }
+  return rawKb.toFixed(1);
+}
+
+function safeDecodeURIComponent(str) {
+  try {
+    return decodeURIComponent(str);
+  } catch {
+    return str;
+  }
+}
+
+function stripFencedCodeBlocks(text) {
+  const lines = String(text ?? '').split(/\r?\n/);
+  const out = [];
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  for (const line of lines) {
+    const trimmed = line.trimStart();
+    if (!inFence) {
+      const m = trimmed.match(/^(`{3,}|~{3,})/);
+      if (m) {
+        inFence = true;
+        fenceChar = m[1][0];
+        fenceLen = m[1].length;
+        continue;
+      }
+      out.push(line);
+    } else {
+      const closeRe = new RegExp(`^${fenceChar}{${fenceLen},}\\s*$`);
+      if (closeRe.test(trimmed)) {
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+      }
+    }
+  }
+  return out.join('\n');
+}
+
+function normalizeDirectChildMdTarget(rawTarget, isWin) {
+  let target = String(rawTarget ?? '').trim();
+  if (!target) return null;
+  target = target.split('#')[0].split('?')[0].trim();
+  if (!target) return null;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(target)) return null;
+  target = target.replace(/\\/g, '/');
+  while (target.startsWith('./')) {
+    target = target.slice(2);
+  }
+  if (!target || target.includes('/')) return null;
+  const decoded = safeDecodeURIComponent(target);
+  if (!decoded || decoded.includes('/') || decoded.includes('\\')) return null;
+  return isWin ? decoded.toLowerCase() : decoded;
+}
+
+export function findOrphanSubnotes(topicDir, noteText, isWin = process.platform === 'win32') {
+  let entries;
+  try {
+    entries = fs.readdirSync(topicDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  const subnotes = [];
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const name = entry.name;
+    const cmp = isWin ? name.toLowerCase() : name;
+    if (cmp === (isWin ? 'note.md' : 'NOTE.md')) continue;
+    if (!cmp.endsWith('.md')) continue;
+    subnotes.push(name);
+  }
+  if (subnotes.length === 0) return [];
+
+  const cleaned = stripFencedCodeBlocks(noteText).replace(/`[^`\n]*`/g, '');
+  const linked = new Set();
+
+  // Inline links: [text](target), [text](<my file.md>), [text](./a.md "title"), [text](./foo(1).md)
+  const inlineRe =
+    /\[[^\]]*\]\(\s*(?:<([^>\n]+)>|((?:[^()\s]|\([^()\s]*\))+))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
+  for (const m of cleaned.matchAll(inlineRe)) {
+    const norm = normalizeDirectChildMdTarget(m[1] ?? m[2], isWin);
+    if (norm) linked.add(norm);
+  }
+
+  // Reference-style link definitions: [id]: ./sub.md "title"
+  const refDefRe = /^[ \t]{0,3}\[[^\]]+\]:[ \t]*(?:<([^>\n]+)>|([^\s]+))/gm;
+  for (const m of cleaned.matchAll(refDefRe)) {
+    const norm = normalizeDirectChildMdTarget(m[1] ?? m[2], isWin);
+    if (norm) linked.add(norm);
+  }
+
+  return subnotes
+    .filter((name) => !linked.has(isWin ? name.toLowerCase() : name))
+    .sort();
+}
+
+function inspectNoteMetrics(topicDir, notePath) {
+  let buf;
+  try {
+    buf = fs.readFileSync(notePath);
+  } catch {
+    return {
+      lineCount: 0,
+      byteSize: 0,
+      kbText: '0.0',
+      isOverLimit: false,
+      orphans: []
+    };
+  }
+  const byteSize = buf.length;
+  const noteText = buf.toString('utf8');
+  const lineCount = countTextLines(noteText);
+  const isLineOver = lineCount > NOTE_DEMOTE_LINE_THRESHOLD;
+  const isByteOver = byteSize > NOTE_DEMOTE_BYTE_THRESHOLD;
+  const isOverLimit = isLineOver || isByteOver;
+  const kbText = formatNoteKb(byteSize, isByteOver);
+  const orphans = findOrphanSubnotes(topicDir, noteText);
+  return { lineCount, byteSize, kbText, isOverLimit, orphans };
+}
+
+function formatNoteOverLimitAlert(lineCount, kbText) {
+  return `> 笔记超长提醒：当前 \`NOTE.md\` 已达 ${lineCount} 行 / ${kbText} KB（上限 ${NOTE_DEMOTE_LINE_THRESHOLD} 行或 ${NOTE_DEMOTE_BYTE_THRESHOLD / 1024} KB）。过时项直接删，调研依据、过程推演与长细则下沉到 \`./<子题>.md\`，并在 \`NOTE.md\` 留一句概括、相对链接与读取条件。`;
+}
+
+function formatOrphanSubnotesAlert(orphans) {
+  return `> 孤儿子笔记提醒：目录下存在未在 \`NOTE.md\` 链接的文件：${orphans.join('、')}。仍有参考价值的在 \`NOTE.md\` 补一句概括、相对链接与读取条件；已过时或已被结论吸收的直接删除。`;
+}
 
 export const MEMORY_DIGEST_T_MIN_MS = 2 * 60 * 60 * 1000;
 export const MEMORY_DIGEST_T_MAX_MS = 12 * 60 * 60 * 1000;
 export const MEMORY_DIGEST_N_MIN = 1;
 export const MEMORY_DIGEST_N_MAX = 8;
 export const MEMORY_TIDY_T_MAX_MS = 24 * 60 * 60 * 1000;
+export const MEMORY_PROMPT_SNOOZE_MS = 2 * 60 * 60 * 1000;
 export const MEMORY_L1_LINE_BUDGET = 50;
 
 function readPrompt(name) {
@@ -179,11 +318,41 @@ function toPosixRelPath(relPath) {
   return relPath.replace(/\\/g, '/').replace(/^\.\//, '');
 }
 
+function isPromptSnoozed(promptedMs, doneMs, nowMs) {
+  return (
+    promptedMs !== null &&
+    (doneMs === null || promptedMs >= doneMs) &&
+    nowMs >= promptedMs &&
+    nowMs - promptedMs < MEMORY_PROMPT_SNOOZE_MS
+  );
+}
+
+function collectBouncedCloseTimestamps(sessionRows) {
+  const bounced = new Set();
+  for (let i = 0; i < sessionRows.length; i += 1) {
+    const row = sessionRows[i];
+    if (!row || row.cmd !== 'grill-close' || typeof row.ts !== 'string') continue;
+    for (let j = i + 1; j < sessionRows.length; j += 1) {
+      const later = sessionRows[j];
+      if (!later) continue;
+      if (later.cmd === 'grill-question') {
+        bounced.add(row.ts);
+        break;
+      }
+      if (later.cmd === 'grill' || later.cmd === 'grill-close') {
+        break;
+      }
+    }
+  }
+  return bounced;
+}
+
 export function computeMemoryWatermarks(stateRows, isWin = process.platform === 'win32') {
   let lastDigestCutoffMs = 0;
   let lastDigestCutoffIso = null;
-  let lastDigestTimeMs = null;
-  let lastTidyTimeMs = null;
+  let lastDigestDoneMs = null;
+  let lastDigestPromptedMs = null;
+  let lastTidyPromptedMs = null;
   let lastTidyDoneMs = 0;
   const digestedByNote = new Map();
 
@@ -193,10 +362,12 @@ export function computeMemoryWatermarks(stateRows, isWin = process.platform === 
     if (Number.isNaN(tsMs)) continue;
 
     if (row.mode === 'digest') {
-      if (row.kind === 'prompted' || row.kind === 'done') {
-        lastDigestTimeMs = lastDigestTimeMs === null ? tsMs : Math.max(lastDigestTimeMs, tsMs);
+      if (row.kind === 'prompted') {
+        lastDigestPromptedMs =
+          lastDigestPromptedMs === null ? tsMs : Math.max(lastDigestPromptedMs, tsMs);
       }
       if (row.kind === 'done') {
+        lastDigestDoneMs = lastDigestDoneMs === null ? tsMs : Math.max(lastDigestDoneMs, tsMs);
         if (Array.isArray(row.digested)) {
           for (const item of row.digested) {
             if (!item || typeof item.note !== 'string' || !item.note.trim()) continue;
@@ -222,8 +393,9 @@ export function computeMemoryWatermarks(stateRows, isWin = process.platform === 
         }
       }
     } else if (row.mode === 'tidy') {
-      if (row.kind === 'prompted' || row.kind === 'done') {
-        lastTidyTimeMs = lastTidyTimeMs === null ? tsMs : Math.max(lastTidyTimeMs, tsMs);
+      if (row.kind === 'prompted') {
+        lastTidyPromptedMs =
+          lastTidyPromptedMs === null ? tsMs : Math.max(lastTidyPromptedMs, tsMs);
       }
       if (row.kind === 'done') {
         lastTidyDoneMs = Math.max(lastTidyDoneMs, tsMs);
@@ -234,8 +406,9 @@ export function computeMemoryWatermarks(stateRows, isWin = process.platform === 
   return {
     lastDigestCutoffMs,
     lastDigestCutoffIso,
-    lastDigestTimeMs,
-    lastTidyTimeMs,
+    lastDigestDoneMs,
+    lastDigestPromptedMs,
+    lastTidyPromptedMs,
     lastTidyDoneMs,
     digestedByNote
   };
@@ -279,7 +452,9 @@ export function evaluateMemoryTrigger({
   const n = pendingNotes.length;
   const earliestNoteMs = n > 0 ? pendingNotes[0].tsMs : null;
 
-  let refTidyMs = watermarks.lastTidyTimeMs;
+  const lastTidyDone = watermarks.lastTidyDoneMs > 0 ? watermarks.lastTidyDoneMs : null;
+  const tidySnoozed = isPromptSnoozed(watermarks.lastTidyPromptedMs, lastTidyDone, nowMs);
+  let refTidyMs = lastTidyDone;
   if (refTidyMs === null) {
     const candidates = [earliestNoteMs, earliestDraftMtimeMs].filter(
       (v) => typeof v === 'number' && !Number.isNaN(v)
@@ -289,7 +464,7 @@ export function evaluateMemoryTrigger({
   const hasTidyWork = n > 0 || draftsCount > 0 || hasFormalIssues;
   const elapsedTidyMs =
     refTidyMs !== null ? Math.max(0, nowMs - refTidyMs) : hasFormalIssues ? Infinity : 0;
-  const tidyDue = hasTidyWork && elapsedTidyMs >= MEMORY_TIDY_T_MAX_MS;
+  const tidyDue = !tidySnoozed && hasTidyWork && elapsedTidyMs >= MEMORY_TIDY_T_MAX_MS;
 
   if (tidyDue) {
     return {
@@ -299,9 +474,16 @@ export function evaluateMemoryTrigger({
     };
   }
 
-  const refDigestMs = watermarks.lastDigestTimeMs ?? earliestNoteMs;
+  const digestSnoozed = isPromptSnoozed(
+    watermarks.lastDigestPromptedMs,
+    watermarks.lastDigestDoneMs,
+    nowMs
+  );
+  const refDigestMs = watermarks.lastDigestDoneMs ?? earliestNoteMs;
   const elapsedDigestMs = refDigestMs !== null ? Math.max(0, nowMs - refDigestMs) : 0;
   const digestDue =
+    !tidySnoozed &&
+    !digestSnoozed &&
     n > 0 &&
     ((elapsedDigestMs >= MEMORY_DIGEST_T_MIN_MS && n >= MEMORY_DIGEST_N_MAX) ||
       (elapsedDigestMs >= MEMORY_DIGEST_T_MAX_MS && n >= MEMORY_DIGEST_N_MIN));
@@ -1252,6 +1434,11 @@ export function runCli(argv, options = {}) {
     return { exitCode: 0, stdout: `请阅读 ${SKILL_MD_PATH}\n`, stderr: '' };
   }
 
+  // `ja r [...]` -> pass-through to `jr`
+  if (subcmd === 'r') {
+    return runJrCli(restArgs, options);
+  }
+
   // `ja memory [digest|tidy|submit ...]`
   if (subcmd === 'memory') {
     return handleMemoryCommand(restArgs, { homedir, now, nowMs, nowIso, today, execGit });
@@ -1448,17 +1635,18 @@ export function runCli(argv, options = {}) {
     if (isRetryReanchor) rowToAppend.retried = true;
     appendJsonlRow(sessionsPath, rowToAppend);
 
-    const lineCount = countFileLines(notePath);
+    const { lineCount, kbText, isOverLimit, orphans } = inspectNoteMetrics(topicDir, notePath);
     const alerts = [];
     if (shouldReanchor) {
       const label = isRetryReanchor ? '中程召回（补读）' : '中程召回';
       alerts.push(`【${label}：${reanchorReason}；下方含漂移校准与完整流程，请完整阅读】`);
     }
-    if (lineCount > NOTE_DEMOTE_LINE_THRESHOLD) alerts.push(`【笔记超长：${lineCount}行】`);
+    if (isOverLimit) alerts.push(`【笔记超长：${lineCount}行/${kbText}KB】`);
+    if (orphans.length > 0) alerts.push(`【孤儿子笔记：${orphans.length}个】`);
     const alertPrefix = alerts.length > 0 ? `${alerts.join('')} ` : '';
 
     const sections = [
-      `${alertPrefix}当前事项：\`${dirName}\` | 主笔记：\`${notePath}\`（${lineCount}/${NOTE_DEMOTE_LINE_THRESHOLD}行） | ${progressText} | 日期：${today}`
+      `${alertPrefix}当前事项：\`${dirName}\` | 主笔记：\`${notePath}\`（${lineCount}/${NOTE_DEMOTE_LINE_THRESHOLD}行 · ${kbText}/${NOTE_DEMOTE_BYTE_THRESHOLD / 1024}KB） | ${progressText} | 日期：${today}`
     ];
 
     if (shouldReanchor) {
@@ -1467,14 +1655,16 @@ export function runCli(argv, options = {}) {
       );
     }
 
-    if (lineCount > NOTE_DEMOTE_LINE_THRESHOLD) {
-      sections.push(
-        `> 笔记超长提醒：当前 \`NOTE.md\` 已达 ${lineCount} 行。过时项直接删，仍成立的长细节下沉到 \`./<子题>.md\`，并在 \`NOTE.md\` 留一句概括、相对链接与读取条件。`
-      );
+    if (isOverLimit) {
+      sections.push(formatNoteOverLimitAlert(lineCount, kbText));
+    }
+
+    if (orphans.length > 0) {
+      sections.push(formatOrphanSubnotesAlert(orphans));
     }
 
     const useFullPrompt =
-      shouldReanchor || roundsSinceAnchor === 0 || lineCount > NOTE_DEMOTE_LINE_THRESHOLD;
+      shouldReanchor || roundsSinceAnchor === 0 || isOverLimit || orphans.length > 0;
     sections.push(readPrompt(useFullPrompt ? 'grill-question.md' : 'grill-question-brief.md'));
     return { exitCode: 0, stdout: `${sections.join('\n\n---\n\n')}\n`, stderr: '' };
   }
@@ -1540,7 +1730,12 @@ export function runCli(argv, options = {}) {
       const stateLogPath = path.join(memoryDir, '.state.jsonl');
       try {
         appendJsonlRow(notesLogPath, { ts: nowIso, note: path.resolve(notePath) });
-        const stateRows = readJsonlFile(stateLogPath);
+        const rawStateRows = readJsonlFile(stateLogPath);
+        const bouncedCloseTs = collectBouncedCloseTimestamps(prevRows);
+        const stateRows =
+          bouncedCloseTs.size > 0
+            ? rawStateRows.filter((r) => !(r && r.kind === 'prompted' && bouncedCloseTs.has(r.ts)))
+            : rawStateRows;
         const watermarks = computeMemoryWatermarks(stateRows);
         const currentKey = normalizePathKey(notePath);
         const pendingNotes = dedupePendingNotes(
@@ -1559,17 +1754,20 @@ export function runCli(argv, options = {}) {
         const draftMtimes = drafts.map((d) => d.mtimeMs).filter((v) => typeof v === 'number');
         const earliestDraftMtimeMs = draftMtimes.length > 0 ? Math.min(...draftMtimes) : null;
 
-        // Lazily audit formal issues only when tidy time window may be reached
+        // Lazily audit formal issues only when tidy time window may be reached and not snoozed
         const earliestNoteMs = pendingNotes.length > 0 ? pendingNotes[0].tsMs : null;
+        const lastTidyDone = watermarks.lastTidyDoneMs > 0 ? watermarks.lastTidyDoneMs : null;
+        const tidySnoozed = isPromptSnoozed(watermarks.lastTidyPromptedMs, lastTidyDone, nowMs);
         const candidateRefTidy =
-          watermarks.lastTidyTimeMs ??
+          lastTidyDone ??
           (earliestNoteMs !== null || earliestDraftMtimeMs !== null
             ? Math.min(
                 ...[earliestNoteMs, earliestDraftMtimeMs].filter((v) => typeof v === 'number')
               )
             : null);
         const checkFormalNow =
-          candidateRefTidy === null || nowMs - candidateRefTidy >= MEMORY_TIDY_T_MAX_MS;
+          !tidySnoozed &&
+          (candidateRefTidy === null || nowMs - candidateRefTidy >= MEMORY_TIDY_T_MAX_MS);
 
         let hasFormalIssues = false;
         let formalIssueCount = 0;
@@ -1616,19 +1814,29 @@ export function runCli(argv, options = {}) {
       }
     }
 
-    const lineCount = countFileLines(notePath);
-    const alertPrefix =
-      lineCount > NOTE_DEMOTE_LINE_THRESHOLD ? `【笔记超长：${lineCount}行】 ` : '';
+    const { lineCount, kbText, isOverLimit, orphans } = inspectNoteMetrics(topicDir, notePath);
+    const alerts = [];
+    if (isOverLimit) alerts.push(`【笔记超长：${lineCount}行/${kbText}KB】`);
+    if (orphans.length > 0) alerts.push(`【孤儿子笔记：${orphans.length}个】`);
+    const alertPrefix = alerts.length > 0 ? `${alerts.join('')} ` : '';
     const sections = [
       [
-        `${alertPrefix}当前事项：\`${dirName}\` | 主笔记：\`${notePath}\` | 总索引：\`${indexPath}\` | 日期：${today}`,
+        `${alertPrefix}当前事项：\`${dirName}\` | 主笔记：\`${notePath}\`（${lineCount}/${NOTE_DEMOTE_LINE_THRESHOLD}行 · ${kbText}/${NOTE_DEMOTE_BYTE_THRESHOLD / 1024}KB） | 总索引：\`${indexPath}\` | 日期：${today}`,
         `记忆写入规范：\`${memoryMaintenancePath}\``
       ].join('\n')
     ];
 
-    if (lineCount > NOTE_DEMOTE_LINE_THRESHOLD) {
+    if (isOverLimit) {
+      sections.push(formatNoteOverLimitAlert(lineCount, kbText));
+    }
+
+    if (orphans.length > 0) {
+      sections.push(formatOrphanSubnotesAlert(orphans));
+    }
+
+    if (!session.path || currentBytes === null) {
       sections.push(
-        `> 笔记超长提醒：当前 \`NOTE.md\` 已达 ${lineCount} 行。过时项直接删，仍成立的长细节下沉到 \`./<子题>.md\`，并在 \`NOTE.md\` 留一句概括、相对链接与读取条件。`
+        '> 无本地会话日志：删除过程草稿时，关键改判原因请保留半句在「不做与已排除」（已有外部会话链接可附在顶部）。'
       );
     }
 
@@ -1643,7 +1851,7 @@ export function runCli(argv, options = {}) {
   return {
     exitCode: 1,
     stdout: '',
-    stderr: `未知命令 "${subcmd}"。可用：ja / ja grill [目录名] / ja grill-question <目录名> / ja grill-close <目录名> / ja memory [digest|tidy|submit <digest|tidy>]\n`
+    stderr: `未知命令 "${subcmd}"。可用：ja / ja r [...] / ja grill [目录名] / ja grill-question <目录名> / ja grill-close <目录名> / ja memory [digest|tidy|submit <digest|tidy>]\n`
   };
 }
 
